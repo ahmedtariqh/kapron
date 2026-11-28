@@ -27,7 +27,7 @@ Open **http://127.0.0.1:4173**. The built-in **Kapron Demo** is deterministic an
 | Research and media | Tavily search, chat responses grounded in retrieved excerpts, OpenAI image analysis/generation/editing, and editable voice prompts, OpenAI Realtime calls, and browser speech playback. |
 | Sharing | Revocable seven-day chat/artifact snapshots, separately shared project documents with owner/editor/viewer access, and 30-day integration keys. |
 
-The original roadmap also includes a general app runtime, Android execution, arbitrary MCP/plugin actions, browser and desktop automation, Python analysis, deep multi-round research, and full collaboration inside private project chats and files. Those are outside the implemented feature set. This build has no production load-test results. The current work queue checkpoints after each step. Cancelling a running job stops subsequent steps, while an upstream model call already sent may complete and be billed.
+The original roadmap also includes a general app runtime, Android execution, arbitrary MCP/plugin actions, general browser agents and desktop automation, Python analysis, deep multi-round research, and full collaboration inside private project chats and files. Those are outside the implemented feature set. This build has no production load-test results. The current work queue checkpoints after each step. Cancelling a running job stops subsequent steps, while an upstream model call already sent may complete and be billed.
 
 ## Auto routing setup
 
@@ -59,6 +59,85 @@ KAPRON_BUILD_PROFILE=standard KAPRON_BUILD_MODULES=-pdf,-pptx npm run build
 
 Module names are `docx`, `xlsx`, `pptx`, `pdf`, `javascript` and `html`. Overrides affect shipped browser assets and which tools appear. Development installation still includes dependencies for every profile. The profile must be chosen before deployment. The build step prints the uncompressed asset size for comparison.
 
+### Agent integrations
+
+Built-in skills load for matching requests in Chat, Cowork and the OpenAI-compatible API. The **Skills** page lists the Kapron-adapted workflows and imports Agent Skills `SKILL.md` documents. Imported skills can be reviewed and enabled for the workspace or a project. In **Integrations**, you can turn off built-in skills, configure a model council, manage Mem0 facts and import a DSPy profile.
+
+| Upstream project | What Kapron uses |
+| --- | --- |
+| [Superpowers](https://github.com/obra/superpowers) | Coding workflow and systematic debugging guidance, including test-first regression fixes, review and verification. |
+| [Karpathy Guidelines](https://github.com/multica-ai/andrej-karpathy-skills) | Focused, verifiable changes and explicit assumptions in coding requests. |
+| [Anthropic Skills](https://github.com/anthropics/skills) | Adapted design, document, spreadsheet, presentation, PDF and web testing workflows. |
+| [Agent Skills](https://github.com/agentskills/agentskills) | `SKILL.md` parsing in the app and default local coding-agent discovery. |
+| [MCP reference servers](https://github.com/modelcontextprotocol/servers) | Local read-only reference tools for folders, Git, web fetch and knowledge-graph search. |
+| [Mem0](https://github.com/mem0ai/mem0) | Local vector storage and semantic recall for explicitly saved personal and project facts. |
+| [Browser Use](https://github.com/browser-use/browser-use) | An ephemeral browser for approved HTTPS sites. Integrations supports an explicit click or text fill. |
+| [LLM Council](https://github.com/karpathy/llm-council) | Independent proposals, anonymous peer review and synthesis by the chat's selected model. |
+| [DSPy](https://github.com/stanfordnlp/dspy) | Offline few-shot optimization with held-out checks. Imported profiles apply automatically to the matching task family. |
+| [DAIR.AI Prompt Engineering Guide](https://github.com/dair-ai/Prompt-Engineering-Guide) | Prompting, retrieval and evaluation guidance on matching requests. |
+
+Choose two or three different connected models under **Integrations → Model council**. The council then runs for qualifying comparison or trade-off requests and for `/council <question>`. Members see the current request, with chat history, attached files, project instructions and memory reserved for the final model. With two members a full council run uses five model calls. It shares a configured spending limit across all calls and falls back to one model when the participants or budget are insufficient.
+
+#### Run local tools
+
+The companion runs beside a loopback, single-user Kapron instance. Core chat, skills and council use the existing app runtime and work without the companion. Install Python 3.11 or newer, Git and Node.js, then run from the repository root:
+
+```sh
+python3 -m venv .venv-agent
+. .venv-agent/bin/activate
+python -m pip install -r companion/agent-tools-requirements.txt
+npm ci --prefix companion/mcp
+```
+
+Install optional modules in the same environment when needed:
+
+```sh
+python -m pip install -r companion/agent-memory-requirements.txt
+python -m pip install -r companion/agent-browser-requirements.txt
+```
+
+Set `KAPRON_AGENT_TOOLS_TOKEN` to a generated random secret in both processes and `KAPRON_AGENT_TOOLS_URL=http://127.0.0.1:8770` in Kapron. Configure only the companion process with these optional settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `KAPRON_AGENT_ROOT` | Approved folder that MCP may read. Choose a folder containing files you intend to expose. |
+| `KAPRON_AGENT_GIT_ROOT` | Approved Git checkout for status, unstaged diff and recent history. |
+| `KAPRON_AGENT_WEB_HOSTS` | Comma-separated exact hostnames for MCP fetch and Browser Use. Browser requests use approved public HTTPS sites and GET/HEAD. Pages that require redirects or third-party resources may render partially. |
+| `KAPRON_AGENT_CHROMIUM` | Path to the Chromium or Chrome executable for Browser Use. |
+| `KAPRON_AGENT_DATA` | State directory, defaulting to `.kapron/agent-tools`. MCP graph search reads its `graph.jsonl`. |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | Embedding credentials for Mem0. The base URL may point at an OpenAI-compatible embedding provider, including a local one. |
+| `KAPRON_AGENT_EMBEDDING_MODEL`, `KAPRON_AGENT_EMBEDDING_DIMENSIONS` | Embedding model and stored dimensions, defaulting to `text-embedding-3-small` and `1536`. Use a new state directory when changing dimensions. |
+
+```sh
+python -m uvicorn companion.agent_tools_server:app --host 127.0.0.1 --port 8770
+# In the Kapron process, using the same shared token
+npm run dev
+```
+
+Open **Integrations** to check available tools and save Mem0 facts. Chat can also read or open explicitly requested URLs on approved hosts. A tool command by itself shows the tool's output. Add a question on the next line to include the output in a model request.
+
+```text
+/mcp-file notes.md
+/mcp-dir .
+/mcp-git status
+/mcp-fetch https://example.com/
+/mcp-graph project preferences
+/browse https://example.com/
+```
+
+#### Optimize a prompt with DSPy
+
+Install `companion/agent-dspy-requirements.txt`. Prepare two JSON files of examples shaped like `[{"task":"…","answer":"…","checks":["required phrase"]}]`. Use separate prompts for training and validation. Set credentials for your DSPy model. OpenAI-compatible gateways can use `--api-base`.
+
+```sh
+python companion/optimize_agent_profile.py \
+  --family writing --model openai/YOUR_MODEL \
+  --instruction 'Answer using a concise decision memo.' \
+  --train train.json --validation validation.json --output profile.json
+```
+
+The optimizer prints baseline and tuned scores and writes a profile if held-out scores hold or improve. Import the profile through **Integrations → Skills and prompt profiles**.
+
 ### Discover coding skills before local dispatch
 
 ```sh
@@ -70,7 +149,7 @@ npm run coding:skills -- --repo /path/to/worktree --mode auto --task 'Test SQLit
   --trusted-root /path/to/trusted/skills -- /path/to/agent-adapter
 ```
 
-Off skips discovery. Suggest lists candidates and accepts `--select NAME` for trusted entries. Auto selects up to five trusted matches by name and description unless explicit selections override it. Search order is explicit trusted roots, then `.agents/skills`, `.claude/skills`, `.codex/skills` and `.cursor/skills` in the worktree. Use `--trust-project` for a worktree whose skills you want to trust. The command does not install or execute skill scripts. Each selected record includes an instruction snapshot and SHA-256. An adapter reads the temporary JSON file at `KAPRON_SKILL_MANIFEST` before starting its first model or tool call. Kapron's hosted Cowork UI does not dispatch coding agents yet.
+Auto is the default and includes relevant built-in skills. Off skips discovery. Suggest lists candidates and accepts `--select NAME` for trusted entries. Auto selects up to five trusted matches by name and description unless explicit selections override it. Search order is explicit trusted roots, then `.agents/skills`, `.claude/skills`, `.codex/skills` and `.cursor/skills` in the worktree. Use `--trust-project` for a worktree whose skills you want to trust. The command reads Agent Skills `SKILL.md` frontmatter and instructions. It does not install or execute skill scripts. Each selected record includes an instruction snapshot and SHA-256. An adapter reads the temporary JSON file at `KAPRON_SKILL_MANIFEST` before starting its first model or tool call. Kapron's hosted Cowork UI does not dispatch coding agents yet.
 
 ### Decision model setup
 

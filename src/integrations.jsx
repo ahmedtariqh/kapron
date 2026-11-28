@@ -1,8 +1,9 @@
 import {useState} from 'react';
 import {BookOpen} from 'lucide-react';
 import {get} from './api.js';
+import {AgentIntegrations} from './agent-integrations.jsx';
 
-export function Integrations({configured,onTask}){
+export function Integrations({configured,agentTools,state,onAgentSave,onAgentCapabilities,onTask}){
   const [list,setList]=useState(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   async function check(){
     setBusy(true);setError('');setList(null);
@@ -18,5 +19,7 @@ export function Integrations({configured,onTask}){
       {error&&<p role="alert" className="form-error">{error}</p>}
       {list&&<><p role="status">{list.length?list.length+' approved notebook(s) available.':'Connected. No approved notebooks found for this profile.'}</p>
         <div className="pick-list">{list.map(item=><button className="pick-row" key={item.id} onClick={()=>onTask(item)}><span><strong>{item.title}</strong><small>Ask in Cowork</small></span></button>)}</div></>}
-    </section></>;
+    </section>
+    <AgentIntegrations configured={agentTools} state={state} onSave={onAgentSave} onCapabilities={onAgentCapabilities}/>
+  </>;
 }

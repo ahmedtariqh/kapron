@@ -27,6 +27,8 @@ const authSettings=Object.fromEntries(['KAPRON_SUPABASE_URL','SUPABASE_URL','KAP
   .map(name=>[name,process.env[name]]));
 if(requireAuth)authSettings.KAPRON_SUPABASE_URL=authSettings.KAPRON_SUPABASE_URL||authSettings.SUPABASE_URL||'misconfigured';
 const env={LOCAL_USER:!requireAuth,...authSettings,KAPRON_VAULT_KEY:key,
+  KAPRON_AGENT_TOOLS_URL:process.env.KAPRON_AGENT_TOOLS_URL,
+  KAPRON_AGENT_TOOLS_TOKEN:process.env.KAPRON_AGENT_TOOLS_TOKEN,
   KAPRON_GATEWAY_PROVIDER:process.env.KAPRON_GATEWAY_PROVIDER,
   KAPRON_GATEWAY_URL:process.env.KAPRON_GATEWAY_URL,
   KAPRON_DAILY_MODEL_UNITS:process.env.KAPRON_DAILY_MODEL_UNITS,

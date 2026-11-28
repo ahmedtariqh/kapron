@@ -6,6 +6,7 @@ import {chooseModel,routingCandidates,rulesDecision} from './routing.js';
 import {isGateway} from './providers.js';
 import {gatewayConfig} from './gateway.js';
 import {estimateRun} from './model-policy.js';
+import {agentToolsAvailable,useAgentTools} from './agent-tools.js';
 
 import {notebookAvailable,notebookCall,notebookIdPattern} from './notebooklm.js';
 
@@ -211,11 +212,17 @@ async function resolveStep(env,row,definition,step,previous,prior,execute,decide
   const fallback=getConnection(state,definition.connectionId);
   const use=definition.policy==='fixed'||!chosen?{connectionId:definition.connectionId,model:fallback?.model}:chosen;
   const prompt=[step.prompt,definition.input&&'Run input:\n'+definition.input].filter(Boolean).join('\n\n').slice(0,24000);
-  const scope={history:false,project:true,gem:true,memory:definition.useMemory,files:definition.files,abliterated:definition.abliterated===true&&use.connectionId==='auto'};
+  const scope={history:false,project:true,gem:true,memory:definition.useMemory,files:definition.files,skills:true,abliterated:definition.abliterated===true&&use.connectionId==='auto'};
   const candidates=routingCandidates(state,chat,scope,prompt);
   const result=definition.cloudRouting?await decide(env,row.owner,state,chat,scope,prompt):null;
   const routing=result?.decision??rulesDecision(prompt,candidates);
-  const context=assembleContext(state,chat,gem,scope,prompt,prior,routing);
+  let recalled;
+  if(scope.memory&&state.settings.agent?.mem0!==false&&agentToolsAvailable(env,row.owner)){
+    const response=await useAgentTools({env,owner:row.owner,state,input:{action:'memory-search',projectId:chat.projectId,value:prompt.slice(0,2000)},
+      signal:AbortSignal.timeout(4500)}).catch(()=>null);
+    if(Array.isArray(response?.facts))recalled=response.facts.filter(fact=>typeof fact==='string').slice(0,5).map(fact=>fact.slice(0,1000));
+  }
+  const context=assembleContext(state,chat,gem,{...scope,recalled},prompt,prior,routing);
   const length=context.instruction.length+context.messages.reduce((n,m)=>n+m.text.length,0);
   const saved=new Set((await list(env,'SELECT connection,provider FROM kapron_vault WHERE owner=?',row.owner)).map(x=>x.connection+':'+x.provider));
   const activeGateway=gatewayConfig(env)?.provider;

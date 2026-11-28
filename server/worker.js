@@ -3,6 +3,9 @@ import {providers, providerRequest, sse, extractText, providerError, isGateway} 
 import {gatewayConfig, gatewayModels} from './gateway.js';
 import {estimateRun,reportedUsage} from './model-policy.js';
 import {initial} from './state.js';
+import {agentToolsAvailable,useAgentTools} from './agent-tools.js';
+import {builtinInstruction,matchedBuiltinSkills} from './builtin-skills.js';
+import {profileContext,validAgentSettings} from './agent-profile.js';
 import {revisionHistoryValid} from './revisions.js';
 import {projectHierarchyValid} from './projects.js';
 import {parseJsonObject,responseFormatValid,responseSchema} from './structured.js';
@@ -44,7 +47,7 @@ async function readJson(request,limit) {
 }
 function workspaceValid(s) {
   const lists=['projects','chats','gems','connections','memory','files'];
-  if(!s || !s.settings || lists.some(k=>!Array.isArray(s[k]))) return false;
+  if(!s || !s.settings || !validAgentSettings(s.settings.agent) || lists.some(k=>!Array.isArray(s[k]))) return false;
   if(lists.some(k=>s[k].length>250 || s[k].some(x=>!x || !keyId(x.id)))) return false;
   if(!projectHierarchyValid(s.projects)||s.projects.some(project=>project.gemIds!==undefined&&(!Array.isArray(project.gemIds)||
     project.gemIds.length>250||project.gemIds.some(id=>!keyId(id)||!s.gems.some(gem=>gem.id===id)))))return false;
@@ -312,6 +315,11 @@ async function integrationChat(request,env,owner){
     }
   }
   const context=integrationMessages(input.messages);
+  const latest=context.messages.findLast(message=>message.role==='user')?.text??'';
+  const state=await loadWorkspace(env,owner);
+  const skills=builtinInstruction(matchedBuiltinSkills(state,{skills:true},latest));
+  const profile=profileContext(state.settings.agent?.profile,latest);
+  context.instruction=[context.instruction,skills,profile].filter(Boolean).join('\n\n').slice(0,50000);
   const target=(await integrationModels(env,owner)).find(connection=>connection.id===input.model);
   if(!target)throw new Problem(404,'Select a vault model ID from the Kapron model list.');
   const maxOutput=input.max_completion_tokens??input.max_tokens;
@@ -425,7 +433,7 @@ async function api(request,env,path) {
   if(!env.DB)throw Object.assign(new Problem(503,'Workspace storage is unavailable. Configure the DB binding on the Kapron server.'),{publicAuth:true});
   const method=request.method;
   if(method!=='GET') checkMutation(request);
-  if(path==='/api/session' && method==='GET') return json({user:owner,vaultAvailable:!!env.KAPRON_VAULT_KEY,gatewayProvider:gatewayConfig(env)?.provider??null,authMode:authConfig(env).mode});
+  if(path==='/api/session' && method==='GET') return json({user:owner,vaultAvailable:!!env.KAPRON_VAULT_KEY,gatewayProvider:gatewayConfig(env)?.provider??null,authMode:authConfig(env).mode,agentTools:agentToolsAvailable(env,owner.id)});
   if(path==='/api/gateway-models'&&method==='POST')return listGatewayModels(request,env,owner);
   if(path==='/api/model-quota'&&method==='GET'){
     const limit=dailyModelLimit(env), day=utcDay();
@@ -506,7 +514,12 @@ async function api(request,env,path) {
   }
   const space=path.match(/^\/api\/spaces(?:\/([a-zA-Z0-9-]{1,36})(?:\/(invites|members))?)?$/);
   if(space)return json(await collaboration(env,owner.id,method,space[1],space[2],['POST','PUT'].includes(method)?await readJson(request,270000):null));
-  if(path==='/api/integrations'&&method==='GET')return json({notebooklm:{configured:notebookAvailable(env,owner.id)}});
+  if(path==='/api/integrations'&&method==='GET')return json({notebooklm:{configured:notebookAvailable(env,owner.id)},agentTools:{configured:agentToolsAvailable(env,owner.id)}});
+  if(path==='/api/integrations/agent-tools'&&method==='POST'){
+    const input=await readJson(request,15000);
+    const state=await loadWorkspace(env,owner.id);
+    return json(await useAgentTools({env,owner:owner.id,state,input,signal:request.signal}));
+  }
   if(path==='/api/integrations/notebooklm'&&method==='GET')return json(await notebookCall(env,owner.id,'list',{},request.signal));
   if(path==='/api/task-plan'&&method==='POST'){
     const values=await readJson(request,16000);

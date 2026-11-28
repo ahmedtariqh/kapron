@@ -1,3 +1,4 @@
+import {matchedBuiltinSkills} from '../server/builtin-skills.js';
 import {abliteratedEligible,chooseModel,makeDecision,parseDecision,requestDecision,routingCandidates,rulesDecision} from '../server/routing.js';
 import {assembleContext,getConnection} from '../server/state.js';
 import {estimateRun} from '../server/model-policy.js';
@@ -9,10 +10,11 @@ export async function resolveRoute({state,chat,row,prompt,prior,user,options,sig
   const auto=row.choice.connectionId==='auto';
   const checkProfile=auto&&abliteratedEligible(state,row.scope,prompt);
   const resolveResources=candidates.skills.length||candidates.knowledge.length;
+  const {recalled,...publicScope}=row.scope;
   let decision, engine='manual', reason='';
   if(auto||resolveResources){
     if(routeState.cloud&&row.scope.routingCloud!==false){
-      const result=await get('routing',{method:'POST',body:{chatId:chat.id,scope:{...row.scope,abliterated:checkProfile},prompt:prompt.slice(0,1400)},signal})
+      const result=await get('routing',{method:'POST',body:{chatId:chat.id,scope:{...publicScope,abliterated:checkProfile},prompt:prompt.slice(0,1400)},signal})
         .catch(error=>{if(signal.aborted)throw error;return {reason:'Decision service unavailable'};});
       reason=result.reason??'';
       if(result.decision){decision=result.decision;engine='jev';}
@@ -48,6 +50,6 @@ export async function resolveRoute({state,chat,row,prompt,prior,user,options,sig
   if(!connection)throw new Error('No available connection fits this request. Check your keys and Auto routing settings.');
   return {connection,model:auto?connection.model:row.choice.model,context,trace:{engine,family:selected.family,reason,
     ...(auto&&connection.routing?.profile==='abliterated'?{profile:'abliterated'}:{}),
-    skills:(state.skills??[]).filter(x=>selected.skills.includes(x.id)).map(x=>x.name+' v'+x.version),
+    skills:[...matchedBuiltinSkills(state,row.scope,prompt).map(x=>x.name),...(state.skills??[]).filter(x=>selected.skills.includes(x.id)).map(x=>x.name+' v'+x.version)],
     knowledge:(state.knowledge??[]).filter(x=>selected.knowledge.includes(x.id)).map(x=>x.name)}};
 }

@@ -7,8 +7,10 @@ import {basename, isAbsolute, join, relative, resolve, sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 
+import {parseSkillMarkdown,skillNamePattern,skillMarkdown} from '../server/agent-skills.js';
+import {matchedBuiltinSkills} from '../server/builtin-skills.js';
+
 const projectRoots = ['.agents/skills', '.claude/skills', '.codex/skills', '.cursor/skills'];
-const skillName = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const maxSkillBytes = 64 * 1024;
 const ignored = new Set(['and','the','with','this','that','from','into','using','work','use','task','skill','help','when','for']);
 
@@ -34,13 +36,10 @@ async function readSkill(path) {
     if (size > maxSkillBytes) return null;
     const bytes = buffer.subarray(0, size);
     const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
-    const header = text.match(/^---\r?\n([\s\S]+?)\r?\n---(?:\r?\n|$)/)?.[1];
-    if (!header) return null;
-    const name = header.match(/^name:\s*([^\r\n]+)$/m)?.[1].trim().replace(/^['"]|['"]$/g, '');
-    if (!skillName.test(name ?? '')) return null;
-    const desc = header.match(/^description:[ \t]*(.*)(?:\r?\n((?:[ \t]+[^\r\n]+(?:\r?\n|$))*))?/m);
-    const description = (desc?.[1]?.trim().match(/^[|>][-+]?$/) ? desc[2] : desc?.[1])?.trim().replace(/\s+/g, ' ').replace(/^['"]|['"]$/g, '').slice(0, 1000) ?? '';
-    return {name, description, sha256: createHash('sha256').update(bytes).digest('hex'), text};
+    try {
+      const skill=parseSkillMarkdown(text,basename(resolve(path,'..')));
+      return {...skill,sha256:createHash('sha256').update(bytes).digest('hex'),text};
+    } catch { return null; }
   } finally { await file.close(); }
 }
 
@@ -48,7 +47,7 @@ function terms(value) {
   return new Set((value.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(term => !ignored.has(term)));
 }
 
-export async function discoverCodingSkills({worktree, task = '', policy = 'suggest', trustedRoots = [], trustProject = false, selected = []}) {
+export async function discoverCodingSkills({worktree, task = '', policy = 'auto', trustedRoots = [], trustProject = false, selected = []}) {
   if (!['off', 'suggest', 'auto'].includes(policy)) throw new Error('Use the off, suggest or auto skill policy.');
   if (policy === 'off' && selected.length) throw new Error('The off policy cannot select skills.');
   const root = await realpath(worktree);
@@ -71,7 +70,7 @@ export async function discoverCodingSkills({worktree, task = '', policy = 'sugge
   const duplicates = [];
   const query = terms(task);
   for (const source of sources) {
-    const entries = (await readdir(source.path, {withFileTypes: true})).filter(item => item.isDirectory() && skillName.test(item.name));
+    const entries = (await readdir(source.path, {withFileTypes: true})).filter(item => item.isDirectory() && item.name.length<=64 && skillNamePattern.test(item.name));
     entries.sort((a,b) => a.name.localeCompare(b.name, 'en'));
     for (const entry of entries.slice(0, 128)) {
       const path = join(source.path, entry.name, 'SKILL.md');
@@ -89,6 +88,13 @@ export async function discoverCodingSkills({worktree, task = '', policy = 'sugge
       }
     }
   }
+  for(const builtin of matchedBuiltinSkills({settings:{}},{skills:true},task)){
+    if(candidates.get(builtin.id)?.trusted)continue;
+    if(candidates.has(builtin.id))duplicates.push(candidates.get(builtin.id));
+    const text=skillMarkdown({name:builtin.id,description:builtin.description,text:builtin.text});
+    candidates.set(builtin.id,{name:builtin.id,description:builtin.description,trusted:true,score:1,text,
+      sha256:createHash('sha256').update(text).digest('hex'),source:builtin.source});
+  }
   const ranked = [...candidates.values()].sort((a,b) => b.score-a.score || a.name.localeCompare(b.name,'en'));
   const matched = selected.length ? [...new Set(selected)].map(name => {
     const candidate = candidates.get(name);
@@ -98,6 +104,7 @@ export async function discoverCodingSkills({worktree, task = '', policy = 'sugge
   if (matched.length > 12) throw new Error('Select up to 12 skills for a coding run.');
   const picked = new Set(matched.map(item => item.name));
   const display = ({text, ...entry}, reason) => {
+    if(!entry.path)return {...entry,reason};
     const location = relative(root, entry.path);
     return {...entry, path: location.startsWith('..' + sep) || isAbsolute(location) ? entry.path : location, reason};
   };
@@ -113,7 +120,7 @@ async function main() {
   const split = args.indexOf('--');
   const {values} = parseArgs({args: split < 0 ? args : args.slice(0, split), options: {
     repo: {type: 'string', default: process.cwd()}, task: {type: 'string', default: ''},
-    mode: {type: 'string', default: 'suggest'}, 'trusted-root': {type: 'string', multiple: true},
+    mode: {type: 'string', default: 'auto'}, 'trusted-root': {type: 'string', multiple: true},
     'trust-project': {type: 'boolean'}, select: {type: 'string', multiple: true}
   }});
   const manifest = await discoverCodingSkills({worktree: resolve(values.repo), task: values.task, policy: values.mode,

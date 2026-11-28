@@ -204,14 +204,14 @@ export function GemPicker({state,initial=[],onPick,onActive,onCreate,onClose}){
   </Modal>;
 }
 
-const scopeLabels={history:'Recent chat history',project:'Project instructions',memory:'Scoped memory',gem:'Gem instructions and references',files:'Attached and project files',skills:'Auto-select skills',knowledge:'Auto-select knowledge',routingCloud:'Allow Jev to classify this prompt',abliterated:'Allow Auto to select an Abliterated connection'};
-export function RunReview({state,chat,gems,mode,prompt='',forcedChoice,initialScope,onRun,onClose}){
+const scopeLabels={history:'Recent chat history',project:'Project instructions',memory:'Scoped memory',gem:'Gem instructions and references',files:'Attached and project files',skills:'Auto-select skills',knowledge:'Auto-select knowledge',council:'Allow configured council models to review the current request',routingCloud:'Allow Jev to classify this prompt',abliterated:'Allow Auto to select an Abliterated connection'};
+export function RunReview({state,mem0,chat,gems,mode,prompt='',forcedChoice,initialScope,onRun,onClose}){
   const project=state.projects.find(x=>x.id===chat.projectId);
   const usableFiles=state.files.filter(x=>x.chatId===chat.id||(chat.projectId&&x.projectId===chat.projectId&&!x.chatId));
-  const available={history:chat.messages.length>0||!!chat.pinnedFacts,project:!!project?.instructions,memory:memoryContext(state,chat.projectId).entries.length>0,files:usableFiles.length>0,skills:!!state.skills?.length,knowledge:!!state.knowledge?.length,routingCloud:!!state.settings.routing?.cloud,abliterated:state.connections.some(c=>c.routing?.profile==='abliterated'&&c.routing?.enabled!==false)};
+  const available={history:chat.messages.length>0||!!chat.pinnedFacts,project:!!project?.instructions,memory:memoryContext(state,chat.projectId).entries.length>0||mem0&&memoryContext(state,chat.projectId).mode!=='disabled',files:usableFiles.length>0,skills:state.settings.agent?.skills!==false||!!state.skills?.length,council:state.settings.agent?.council!==false&&(state.settings.agent?.members?.length??0)>=2,knowledge:!!state.knowledge?.length,routingCloud:!!state.settings.routing?.cloud,abliterated:state.connections.some(c=>c.routing?.profile==='abliterated'&&c.routing?.enabled!==false)};
   const [rows,setRows]=useState(()=>gems.map(g=>{
     const candidates=forcedChoice?[{source:'Rerun choice',choice:forcedChoice}]:modelOptions(state,chat,g);
-    return {gem:g,candidates,choice:candidates.length===1?candidates[0].choice:null,scope:{...defaultContext,files:usableFiles.length>0,routingCloud:true,abliterated:available.abliterated,...chat.contextPrefs?.[g?.id??'main'],...initialScope},remember:!!chat.contextPrefs?.[g?.id??'main']};
+    return {gem:g,candidates,choice:candidates.length===1?candidates[0].choice:null,scope:{...defaultContext,files:usableFiles.length>0,routingCloud:true,council:available.council,abliterated:available.abliterated,...chat.contextPrefs?.[g?.id??'main'],...initialScope},remember:!!chat.contextPrefs?.[g?.id??'main']};
   }));
   function update(i,patch){setRows(rows=>rows.map((r,j)=>i===j?{...r,...patch}:r));}
   const conflict=rows.some(r=>r.candidates.length>1);

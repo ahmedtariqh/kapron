@@ -8,7 +8,7 @@ import {projectHierarchyValid} from './projects.js';
 import {parseJsonObject,responseFormatValid,responseSchema} from './structured.js';
 import {notebookValid} from './notebooks.js';
 import {seal, unseal} from './vault.js';
-import {authConfig,authenticate,authenticatedOwner,completeAuth,startGoogle} from './auth.js';
+import {authConfig,authenticate,authenticatedOwner,completeAuth,deviceOwner,startGoogle} from './auth.js';
 import {collaboration} from './collaboration.js';
 import {notebookAvailable,notebookCall} from './notebooklm.js';
 import {voiceRequest} from './voice.js';
@@ -75,16 +75,18 @@ function workspaceValid(s) {
   return !/"(?:apiKey|api_key|token|deviceKey|secret|authorization)"\s*:/i.test(JSON.stringify(s));
 }
 async function ownerOf(request,env) {
-  if(env.LOCAL_USER) return {id:'local-owner',email:'Local workspace',local:true};
-  if(authConfig(env).mode==='email'){
+  if(env.LOCAL_USER) return {owner:{id:'local-owner',email:'Local workspace',local:true},setCookie:null};
+  const cfg=authConfig(env);
+  if(cfg.mode==='device') return deviceOwner(request);
+  if(cfg.mode==='email'){
     const owner=await authenticatedOwner(request,env);
-    if(owner)return owner;
+    if(owner)return {owner,setCookie:null};
     throw Object.assign(new Problem(401,'Sign in to open your workspace.'),{needsSession:true});
   }
   if(env.KAPRON_TRUST_SITES_IDENTITY!=='1')throw new Problem(503,'Authentication is not configured.');
   const id=request.headers.get('oai-authenticated-user-id');
   if(!id) throw new Problem(401,'Sign in to open your workspace.');
-  return {id,email:request.headers.get('oai-authenticated-user-email')??'',local:false};
+  return {owner:{id,email:request.headers.get('oai-authenticated-user-email')??'',local:false},setCookie:null};
 }
 function checkMutation(request) {
   if(request.headers.get('x-kapron-request')!=='1') throw new Problem(403,'A Kapron request header is required.');
@@ -440,11 +442,26 @@ async function api(request,env,path) {
     for(const value of result.cookies??[])headers.append('set-cookie',value);
     return Response.json(result.data,{status:result.status??200,headers});
   }
-  const owner=await ownerOf(request,env);
-  if(!env.DB)throw Object.assign(new Problem(503,'Workspace storage is unavailable. Configure the DB binding on the Kapron server.'),{publicAuth:true});
+  const {owner,setCookie}=await ownerOf(request,env);
+  const attachCookie=(resp)=>{
+    if(!setCookie)return resp;
+    const headers=new Headers(resp.headers);
+    headers.append('set-cookie',setCookie);
+    return new Response(resp.body,{status:resp.status,statusText:resp.statusText,headers});
+  };
   const method=request.method;
   if(method!=='GET') checkMutation(request);
-  if(path==='/api/session' && method==='GET') return json({user:owner,vaultAvailable:!!env.KAPRON_VAULT_KEY,gatewayProvider:gatewayConfig(env)?.provider??null,authMode:authConfig(env).mode});
+  if(path==='/api/session' && method==='GET') return attachCookie(json({
+    user:owner,
+    vaultAvailable:!!env.KAPRON_VAULT_KEY,
+    gatewayProvider:gatewayConfig(env)?.provider??null,
+    authMode:authConfig(env).mode,
+    storageMode:env.DB?'hybrid':'browser',
+  }));
+  if(!env.DB){
+    if(path==='/api/runs'&&method==='POST') return attachCookie(await run(request,env,owner));
+    throw Object.assign(new Problem(503,'Workspace storage is unavailable. Configure the DB binding on the Kapron server.'),{publicAuth:true});
+  }
   if(path==='/api/gateway-models'&&method==='POST')return listGatewayModels(request,env,owner);
   if(path==='/api/model-quota'&&method==='GET'){
     const limit=dailyModelLimit(env), day=utcDay();

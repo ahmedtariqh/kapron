@@ -1,5 +1,7 @@
 import {providerRequest,sse,extractText,providerError} from '../server/providers.js';
 import {extractReasoning} from '../server/reasoning.js';
+import {getOrCreateDeviceId,getLocalWorkspace,saveLocalWorkspace,handleLocalApi} from './local-store.js';
+let storageMode='hybrid';
 import {parseJsonObject,responseSchema} from '../server/structured.js';
 import {reportedUsage} from '../server/model-policy.js';
 
@@ -13,8 +15,9 @@ function refreshSession(){
 }
 
 export async function api(path,{method='GET',body,signal,idempotencyKey}={}) {
+  const deviceId=await getOrCreateDeviceId().catch(()=>null);
   let response;
-  const request=()=>fetch('/api/'+path,{method,signal,headers:{'x-kapron-request':'1',...(idempotencyKey?{'idempotency-key':idempotencyKey}:{}),...(body===undefined?{}:{'content-type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
+  const request=()=>fetch('/api/'+path,{method,signal,headers:{'x-kapron-request':'1',...(deviceId?{'x-kapron-device-id':deviceId}:{}),...(idempotencyKey?{'idempotency-key':idempotencyKey}:{}),...(body===undefined?{}:{'content-type':'application/json'})},body:body===undefined?undefined:JSON.stringify(body)});
   try{
     response=await request();
     // The worker rejects unauthenticated requests before entering protected handlers.
@@ -31,7 +34,38 @@ export async function api(path,{method='GET',body,signal,idempotencyKey}={}) {
   }
   return response;
 }
-export async function get(path,options) { return (await api(path,options)).json(); }
+export async function get(path,options={}) {
+  const method=options.method||'GET';
+  if(storageMode==='browser'&&path!=='session'&&path!=='auth-config'){
+    const local=await handleLocalApi(path,options);
+    if(local!==null)return local;
+  }
+  try{
+    const data=await (await api(path,options)).json();
+    if(path==='session'&&data?.storageMode)storageMode=data.storageMode;
+    if(path==='workspace'&&method==='GET'&&data?.state){
+      if(data.revision===0){
+        const cached=await getLocalWorkspace();
+        if(cached.revision>0)return cached;
+      }
+      await saveLocalWorkspace(data.revision,data.state);
+    }
+    if(path==='workspace'&&method==='PUT'&&options.body?.state){
+      await saveLocalWorkspace(data.revision,options.body.state);
+    }
+    return data;
+  }catch(e){
+    if(e.name==='AbortError')throw e;
+    if(e.status===503||e.message==='Kapron could not reach the server.'){
+      const local=await handleLocalApi(path,options);
+      if(local!==null){
+        if(path==='session')storageMode='browser';
+        return local;
+      }
+    }
+    throw e;
+  }
+}
 
 function keyDatabase(){
   return new Promise((resolve,reject)=>{

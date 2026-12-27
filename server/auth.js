@@ -23,6 +23,18 @@ function settings(env){
   return url?.protocol==='https:'&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash&&publicKey(key)
     ?{base:url.origin+'/auth/v1',key}:null;
 }
+const deviceCookie='kapron-device';
+const uuidRe=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+export function deviceOwner(request){
+  const headerId=(request.headers.get('x-kapron-device-id')||'').trim();
+  const cookieId=cookieValue(request,deviceCookie);
+  const id=uuidRe.test(headerId)?headerId:uuidRe.test(cookieId)?cookieId:crypto.randomUUID();
+  const secure=new URL(request.url).protocol==='https:'?'; Secure':'';
+  const setCookie=cookieId===id?null:`${deviceCookie}=${id}; Max-Age=31536000; Path=/; HttpOnly; SameSite=Lax${secure}`;
+  return {owner:{id:'device:'+id,email:'This device',local:true,deviceId:id},setCookie};
+}
+
 export function authConfig(env){
   if(env.LOCAL_USER)return {mode:'local',ready:true,google:false};
   if(env.KAPRON_SUPABASE_URL||env.SUPABASE_URL||env.KAPRON_SUPABASE_KEY||env.SUPABASE_PUBLISHABLE_KEY||env.SUPABASE_ANON_KEY||
@@ -30,7 +42,10 @@ export function authConfig(env){
     const ready=!!settings(env);
     return {mode:'email',ready,google:ready&&env.KAPRON_AUTH_GOOGLE==='1'};
   }
-  return {mode:'sites',ready:env.KAPRON_TRUST_SITES_IDENTITY==='1',google:false};
+  if(env.KAPRON_TRUST_SITES_IDENTITY==='1'||env.KAPRON_REQUIRE_AUTH==='1'){
+    return {mode:'sites',ready:env.KAPRON_TRUST_SITES_IDENTITY==='1',google:false};
+  }
+  return {mode:'device',ready:true,google:false};
 }
 async function authCall(env,path,{method='GET',body,access}={}){
   const config=settings(env);

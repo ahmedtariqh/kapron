@@ -25,6 +25,7 @@ import hmac
 import json
 import os
 import platform
+import re
 import shutil
 import signal
 import subprocess
@@ -42,6 +43,7 @@ MIN_TTL_SECONDS = 15
 MAX_TTL_SECONDS = 3600
 DEFAULT_TTL_SECONDS = 300
 SAFE_ENV_KEYS = {"PATH", "LANG", "LC_ALL", "TERM"}
+SESSION_ID_RE = re.compile(r"^[a-f0-9]{32}$")
 
 
 class SessionManager:
@@ -89,9 +91,12 @@ class SessionManager:
         proc = rec.get("activeProc")
         if proc and proc.poll() is None:
             try:
-                proc.kill()
+                os.killpg(proc.pid, signal.SIGKILL)
             except OSError:
-                pass
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
         shutil.rmtree(rec["workdir"], ignore_errors=True)
 
     def delete(self, session_id: str) -> bool:
@@ -163,13 +168,17 @@ class SessionManager:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
+            start_new_session=True,
         )
         rec["activeProc"] = proc
         try:
             stdout, stderr = proc.communicate(timeout=timeout)
             exit_code = proc.returncode
         except subprocess.TimeoutExpired:
-            proc.kill()
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
             stdout, stderr = proc.communicate()
             stderr = (stderr or "") + f"\nExecution timed out after {timeout}s."
             exit_code = 124
@@ -210,7 +219,7 @@ def make_handler(manager: SessionManager, token: str):
 
         def _read_json(self) -> dict[str, Any]:
             length = int(self.headers.get("Content-Length") or 0)
-            if length > MAX_BODY_BYTES:
+            if length < 0 or length > MAX_BODY_BYTES:
                 raise OverflowError("Request body exceeds limit.")
             if length <= 0:
                 return {}
@@ -250,6 +259,9 @@ def make_handler(manager: SessionManager, token: str):
 
             if self.path.startswith("/sessions/") and self.path.endswith("/exec"):
                 sid = self.path[len("/sessions/") : -len("/exec")]
+                if not SESSION_ID_RE.match(sid):
+                    self._send_json(400, {"error": "Invalid session ID."})
+                    return
                 try:
                     result = manager.exec_in_session(sid, body)
                     self._send_json(200, result)
@@ -267,6 +279,9 @@ def make_handler(manager: SessionManager, token: str):
                 return
             if self.path.startswith("/sessions/"):
                 sid = self.path[len("/sessions/") :]
+                if not SESSION_ID_RE.match(sid):
+                    self._send_json(400, {"error": "Invalid session ID."})
+                    return
                 removed = manager.delete(sid)
                 self._send_json(200 if removed else 404, {"removed": removed})
                 return

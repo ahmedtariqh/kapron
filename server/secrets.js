@@ -124,3 +124,42 @@ export async function decryptSecretForUse(env, owner, id, {actor = 'runtime', pu
   await audit(env, owner, id, actor, purpose);
   return {name: row.name, value: plaintext, scope: row.scope, scopeId: row.scope_id || null};
 }
+
+/**
+ * Scrubs any decrypted secret values from strings before logging or returning to UI.
+ */
+export function redactSecrets(text, values = []) {
+  let out = String(text ?? '');
+  for (const val of values) {
+    if (typeof val === 'string' && val.length >= 4) {
+      out = out.split(val).join('[REDACTED]');
+    }
+  }
+  return out;
+}
+
+/**
+ * Validates outbound remote URLs to prevent SSRF against cloud metadata services,
+ * embedded credentials, or unencrypted non-loopback HTTP endpoints.
+ */
+export function assertSafeRemoteUrl(raw, label = 'Endpoint URL') {
+  let parsed;
+  try { parsed = new URL(String(raw || '').trim()); }
+  catch { throw Object.assign(new Error(`${label} is not a valid URL.`), {status: 400}); }
+  if (parsed.username || parsed.password) {
+    throw Object.assign(new Error(`${label} must not embed credentials.`), {status: 400});
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host);
+  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
+    throw Object.assign(new Error(`${label} must use HTTPS (HTTP is only allowed for loopback).`), {status: 400});
+  }
+  const blocked = [
+    '169.254.169.254', 'metadata.google.internal', 'metadata.azure.com',
+    '100.100.100.200', '0.0.0.0', '::', '[::]',
+  ];
+  if (blocked.includes(host) || host.startsWith('169.254.')) {
+    throw Object.assign(new Error(`${label} targets a blocked metadata or unspecified address.`), {status: 400});
+  }
+  return parsed.toString().replace(/\/+$/, '');
+}

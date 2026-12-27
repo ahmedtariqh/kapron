@@ -600,41 +600,50 @@ async function api(request,env,path) {
   if(accessKey&&method==='DELETE'){
     await revokeApiKey(env,owner.id,accessKey[1]);return json({removed:true});
   }
+  const runExt=async(fn,status=200)=>{
+    try{return attachCookie(json(await fn(),status));}
+    catch(err){
+      if(err instanceof Problem)throw err;
+      const msg=String(err?.message||'Request failed.');
+      const code=err?.status||(/not found/i.test(msg)?404:/expired|disabled|scoped/i.test(msg)?403:400);
+      throw new Problem(code,msg);
+    }
+  };
   if(path==='/api/secrets'&&method==='GET'){
     return json({secrets:await listSecrets(env,owner.id),audit:await getSecretAudit(env,owner.id)});
   }
   if(path==='/api/secrets'&&method==='POST'){
-    return json(await putSecret(env,owner.id,await readJson(request,16000)),201);
+    return runExt(async()=>putSecret(env,owner.id,await readJson(request,16000)),201);
   }
   const secretRoute=path.match(/^\/api\/secrets\/([a-zA-Z0-9-]{1,80})$/);
-  if(secretRoute&&method==='PUT')return json(await putSecret(env,owner.id,await readJson(request,16000),secretRoute[1]));
-  if(secretRoute&&method==='DELETE')return json(await deleteSecret(env,owner.id,secretRoute[1]));
+  if(secretRoute&&method==='PUT')return runExt(async()=>putSecret(env,owner.id,await readJson(request,16000),secretRoute[1]));
+  if(secretRoute&&method==='DELETE')return runExt(()=>deleteSecret(env,owner.id,secretRoute[1]));
 
   if(path==='/api/sandboxes'&&method==='GET')return json({sandboxes:await listSandboxes(env,owner.id)});
-  if(path==='/api/sandboxes'&&method==='POST')return json(await upsertSandbox(env,owner.id,await readJson(request,16000)),201);
+  if(path==='/api/sandboxes'&&method==='POST')return runExt(async()=>upsertSandbox(env,owner.id,await readJson(request,16000)),201);
   const sandboxProbe=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})\/probe$/);
-  if(sandboxProbe&&method==='POST')return json(await probeSandboxHealth(env,owner.id,sandboxProbe[1]));
+  if(sandboxProbe&&method==='POST')return runExt(()=>probeSandboxHealth(env,owner.id,sandboxProbe[1]));
   const sandboxExec=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})\/exec$/);
-  if(sandboxExec&&method==='POST')return json(await executeInSandbox(env,owner.id,sandboxExec[1],await readJson(request,90000)));
+  if(sandboxExec&&method==='POST')return runExt(async()=>executeInSandbox(env,owner.id,sandboxExec[1],await readJson(request,90000)));
   const sandboxRoute=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})$/);
-  if(sandboxRoute&&method==='PUT')return json(await upsertSandbox(env,owner.id,await readJson(request,16000),sandboxRoute[1]));
-  if(sandboxRoute&&method==='DELETE')return json(await deleteSandbox(env,owner.id,sandboxRoute[1]));
+  if(sandboxRoute&&method==='PUT')return runExt(async()=>upsertSandbox(env,owner.id,await readJson(request,16000),sandboxRoute[1]));
+  if(sandboxRoute&&method==='DELETE')return runExt(()=>deleteSandbox(env,owner.id,sandboxRoute[1]));
 
   if(path==='/api/agents'&&method==='GET'){
     return json({groups:await listGroups(env,owner.id),agents:await listAgents(env,owner.id),logs:await listAgentLogs(env,owner.id)});
   }
-  if(path==='/api/agents'&&method==='POST')return json(await upsertAgent(env,owner.id,await readJson(request,24000)),201);
-  if(path==='/api/agents/teams'&&method==='POST')return json(await upsertGroup(env,owner.id,await readJson(request,8000)),201);
+  if(path==='/api/agents'&&method==='POST')return runExt(async()=>upsertAgent(env,owner.id,await readJson(request,24000)),201);
+  if(path==='/api/agents/teams'&&method==='POST')return runExt(async()=>upsertGroup(env,owner.id,await readJson(request,8000)),201);
   if(path==='/api/agents/teams/provision'&&method==='POST'){
     const body=await readJson(request,4000);
-    return json(await provisionStarterTeam(env,owner.id,body?.key,{status:body?.status||'paused',sandboxId:body?.sandboxId||null}),201);
+    return runExt(()=>provisionStarterTeam(env,owner.id,body?.key,{status:body?.status||'paused',sandboxId:body?.sandboxId||null}),201);
   }
   const teamRoute=path.match(/^\/api\/agents\/teams\/([a-zA-Z0-9-]{1,80})$/);
-  if(teamRoute&&method==='DELETE')return json(await deleteGroup(env,owner.id,teamRoute[1]));
+  if(teamRoute&&method==='DELETE')return runExt(()=>deleteGroup(env,owner.id,teamRoute[1]));
   const agentStatus=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})\/status$/);
   if(agentStatus&&method==='PATCH'){
     const body=await readJson(request,2000);
-    return json(await setAgentStatus(env,owner.id,agentStatus[1],body?.status));
+    return runExt(()=>setAgentStatus(env,owner.id,agentStatus[1],body?.status));
   }
   const agentTick=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})\/tick$/);
   if(agentTick&&method==='POST'){
@@ -643,30 +652,30 @@ async function api(request,env,path) {
     return json(await runAgentOnce(env,owner.id,row));
   }
   const agentRoute=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})$/);
-  if(agentRoute&&method==='PUT')return json(await upsertAgent(env,owner.id,await readJson(request,24000),agentRoute[1]));
-  if(agentRoute&&method==='DELETE')return json(await deleteAgent(env,owner.id,agentRoute[1]));
+  if(agentRoute&&method==='PUT')return runExt(async()=>upsertAgent(env,owner.id,await readJson(request,24000),agentRoute[1]));
+  if(agentRoute&&method==='DELETE')return runExt(()=>deleteAgent(env,owner.id,agentRoute[1]));
 
   if(path==='/api/mcp'&&method==='GET')return json({servers:await listMcpServers(env,owner.id)});
-  if(path==='/api/mcp'&&method==='POST')return json(await upsertMcpServer(env,owner.id,await readJson(request,16000)),201);
+  if(path==='/api/mcp'&&method==='POST')return runExt(async()=>upsertMcpServer(env,owner.id,await readJson(request,16000)),201);
   const mcpDiscover=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/discover$/);
-  if(mcpDiscover&&method==='POST')return json(await discoverMcpTools(env,owner.id,mcpDiscover[1]));
+  if(mcpDiscover&&method==='POST')return runExt(()=>discoverMcpTools(env,owner.id,mcpDiscover[1]));
   const mcpCall=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/call$/);
   if(mcpCall&&method==='POST'){
     const body=await readJson(request,32000);
-    return json(await callMcpTool(env,owner.id,mcpCall[1],body?.toolName,body?.args));
+    return runExt(()=>callMcpTool(env,owner.id,mcpCall[1],body?.toolName,body?.args));
   }
   const mcpEnabled=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/enabled$/);
   if(mcpEnabled&&method==='PATCH'){
     const body=await readJson(request,1000);
-    return json(await setMcpEnabled(env,owner.id,mcpEnabled[1],body?.enabled===true));
+    return runExt(()=>setMcpEnabled(env,owner.id,mcpEnabled[1],body?.enabled===true));
   }
   const mcpRoute=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})$/);
-  if(mcpRoute&&method==='PUT')return json(await upsertMcpServer(env,owner.id,await readJson(request,16000),mcpRoute[1]));
-  if(mcpRoute&&method==='DELETE')return json(await deleteMcpServer(env,owner.id,mcpRoute[1]));
+  if(mcpRoute&&method==='PUT')return runExt(async()=>upsertMcpServer(env,owner.id,await readJson(request,16000),mcpRoute[1]));
+  if(mcpRoute&&method==='DELETE')return runExt(()=>deleteMcpServer(env,owner.id,mcpRoute[1]));
 
   if(path==='/api/control-plane'&&method==='POST'){
     const body=await readJson(request,24000);
-    return json(await executeControlCommand(env,owner.id,body?.command??'',{confirmed:body?.confirmed===true}));
+    return runExt(()=>executeControlCommand(env,owner.id,body?.command??'',{confirmed:body?.confirmed===true}));
   }
 
   if(path==='/api/runs' && method==='POST') return run(request,env,owner);

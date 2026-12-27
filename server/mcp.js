@@ -1,13 +1,11 @@
-import {decryptSecretForUse} from './secrets.js';
+import {decryptSecretForUse,redactSecrets,assertSafeRemoteUrl} from './secrets.js';
 
 export const MCP_TRANSPORTS = ['stdio', 'sse', 'streamable-http'];
 const ID_RE = /^[a-zA-Z0-9-]{1,80}$/;
 const SAFE_CMD_RE = /^[a-zA-Z0-9._/@:-]{1,120}$/;
 
 function validUrl(raw) {
-  const parsed = new URL(raw);
-  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('MCP server URL must use http or https.');
-  return parsed.toString().replace(/\/+$/, '');
+  return assertSafeRemoteUrl(raw, 'MCP server URL');
 }
 
 export function validateMcpInput(input) {
@@ -169,7 +167,7 @@ export async function mcpRpc(env, owner, server, method, params = {}, {fetcher =
   }
   const headers = await rpcHeaders(env, owner, server, `mcp:${method}`);
   const payload = {jsonrpc: '2.0', id: crypto.randomUUID(), method, params};
-  const res = await fetcher(server.url, {method: 'POST', headers, body: JSON.stringify(payload)});
+  const res = await fetcher(server.url, {method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error'});
   if (!res.ok) throw new Error(`MCP server returned HTTP ${res.status}.`);
   const body = await parseRpcResponse(res);
   if (body?.error) throw new Error(body.error.message || 'MCP JSON-RPC error.');

@@ -1,4 +1,4 @@
-import {decryptSecretForUse} from './secrets.js';
+import {decryptSecretForUse,redactSecrets} from './secrets.js';
 import {executeInSandbox} from './sandboxes.js';
 
 const ID_RE = /^[a-zA-Z0-9-]{1,80}$/;
@@ -238,9 +238,10 @@ export async function runAgentOnce(env, owner, agentRow, {runner = null, fetcher
       sandboxResult = await executeInSandbox(env, owner, agent.sandboxId, {prompt: agent.prompt, env: envMap}, {fetcher, actor: `agent:${agent.id}`});
     }
 
-    const output = runner
+    const rawOutput = runner
       ? await runner({agent, envMap, groupMemory, sandboxResult})
       : `[${agent.name}] tick #${agent.runCount + 1} complete${sandboxResult ? ` (sandbox: ${sandboxResult.kind})` : ''}${decryptedNames.length ? ` [secrets used: ${decryptedNames.join(', ')}]` : ''}.`;
+    const output = redactSecrets(rawOutput, Object.values(envMap));
 
     const nextRunAt = agent.status === 'running' ? new Date(nowMs + agent.intervalMs).toISOString() : null;
     const nextState = {...agent.state, lastTickAt: nowIso, lastRunSummary: String(output).slice(0, 500)};
@@ -265,7 +266,7 @@ export async function runAgentOnce(env, owner, agentRow, {runner = null, fetcher
     const errors = agent.consecutiveErrors + 1;
     const nextStatus = errors >= MAX_CONSECUTIVE_ERRORS ? 'error' : agent.status;
     const nextRunAt = nextStatus === 'running' ? new Date(nowMs + agent.intervalMs).toISOString() : null;
-    const message = String(error?.message || error).slice(0, 500);
+    const message = redactSecrets(String(error?.message || error), Object.values(envMap)).slice(0, 500);
     await env.DB.prepare(
       `UPDATE kapron_agents SET status = ?, consecutive_errors = ?, last_run_at = ?, next_run_at = ?, last_error = ?, updated_at = ?
        WHERE owner = ? AND id = ?`

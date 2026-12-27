@@ -1,4 +1,4 @@
-import {decryptSecretForUse} from './secrets.js';
+import {decryptSecretForUse,redactSecrets,assertSafeRemoteUrl} from './secrets.js';
 
 export const SANDBOX_KINDS = ['local', 'docker', 'vps', 'vm'];
 export const NETWORK_POLICIES = ['none', 'egress-restricted', 'allow-all'];
@@ -6,9 +6,7 @@ const ID_RE = /^[a-zA-Z0-9-]{1,80}$/;
 
 function validEndpoint(raw) {
   if (!raw) return null;
-  const parsed = new URL(raw);
-  if (!['http:', 'https:'].includes(parsed.protocol)) throw new Error('Sandbox endpoint must use http or https.');
-  return parsed.toString().replace(/\/+$/, '');
+  return assertSafeRemoteUrl(raw, 'Sandbox endpoint');
 }
 
 export function validateSandboxInput(input) {
@@ -130,13 +128,16 @@ export async function executeInSandbox(env, owner, sandboxId, payload, {fetcher 
 
   if (sandbox.kind === 'vps' || sandbox.kind === 'vm') {
     const headers = {'content-type': 'application/json'};
+    const secretValues = Object.values(payload?.env ?? {});
     if (sandbox.secretId) {
       const secret = await decryptSecretForUse(env, owner, sandbox.secretId, {actor, purpose: `sandbox:${sandbox.id}`, allowedScope: 'sandbox'});
       headers.authorization = `Bearer ${secret.value}`;
+      if (typeof secretValues !== 'undefined') secretValues.push(secret.value);
     }
     const createRes = await fetcher(`${sandbox.endpoint}/sessions`, {
       method: 'POST',
       headers,
+      redirect: 'error',
       body: JSON.stringify({
         ttlSeconds: sandbox.ttlSeconds,
         cpuLimit: sandbox.cpuLimit,
@@ -161,7 +162,7 @@ export async function executeInSandbox(env, owner, sandboxId, payload, {fetcher 
         ephemeral: true,
         tornDown: true,
         durationMs: Date.now() - started,
-        output: String(out.output ?? out.stdout ?? '').slice(0, 20000),
+        output: redactSecrets(String(out.output ?? out.stdout ?? ''), secretValues).slice(0, 20000),
         exitCode: out.exitCode ?? 0,
       };
     } finally {
@@ -192,6 +193,7 @@ export async function probeSandboxHealth(env, owner, sandboxId, {fetcher = fetch
   if (sandbox.secretId) {
     const secret = await decryptSecretForUse(env, owner, sandbox.secretId, {actor: 'sandbox:health', purpose: `probe:${sandbox.id}`, allowedScope: 'sandbox'});
     headers.authorization = `Bearer ${secret.value}`;
+      if (typeof secretValues !== 'undefined') secretValues.push(secret.value);
   }
   const res = await fetcher(`${sandbox.endpoint}/health`, {method: 'GET', headers});
   return {ok: res.ok, status: res.status, kind: sandbox.kind, checkedAt: new Date().toISOString()};

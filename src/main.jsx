@@ -328,9 +328,27 @@ function Workspace(){
     await persist(s=>updateChat(s,c.id,x=>({...x,activeGemId:gemId})));
     setSelection(null);setDialog(null);show(gemId?'Active Gem switched':'Switched to chat assistant');
   }
+  async function runControl(prompt){
+    const confirmed=/\s--confirm$/i.test(prompt);
+    const command=prompt.replace(/\s--confirm$/i,'').trim();
+    const target=await ensureChat();
+    setDraft('');if(draftSlot.current)localWrite(draftSlot.current,'');
+    const userMsg={id:id(),role:'user',text:prompt,created:now()};
+    try{
+      const res=await get('control-plane',{method:'POST',body:{command,confirmed}});
+      const body=res.error?`Error: ${res.error}`:res.requiresConfirmation
+        ?`${res.summary}\n\nRun \`${command} --confirm\` to execute.`
+        :`${res.summary}${res.data?'\n\n```json\n'+JSON.stringify(res.data,null,2).slice(0,4000)+'\n```':''}`;
+      const botMsg={id:id(),role:'assistant',text:body,created:now(),providerName:'Kapron Control',model:'control-plane',mode:'control'};
+      await persist(s=>updateChat(s,target.id,c=>({...c,updated:now(),messages:[...c.messages,userMsg,botMsg]})));
+      if(confirmed&&!res.error)await boot();
+    }catch(err){show(err.message);}
+  }
   function review(){
     const prompt=draft.trim();
-    if(!prompt||running||offline)return;
+    if(!prompt||running)return;
+    if(/^\/kapron\b/i.test(prompt)&&!temporary){safe(()=>runControl(prompt));return;}
+    if(offline)return;
     if(temporary){
       const choice=temporaryChoice;
       const scope={history:true,project:false,memory:false,gem:false,files:false,skills:false,knowledge:false,routingCloud:false};

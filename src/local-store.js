@@ -291,5 +291,51 @@ export async function handleLocalApi(path, {method = 'GET', body} = {}) {
     return {removed: true};
   }
 
+  if (/^mcp\/[^/]+\/discover$/.test(clean) && method === 'POST') {
+    const id = clean.split('/')[1];
+    const existing = await idbGet('mcp', id);
+    if (!existing) throw new Error('MCP server not found.');
+    const updated = {...existing, status: existing.transport === 'stdio' ? 'local-ready' : 'configured', updatedAt: now};
+    await idbPut('mcp', id, updated);
+    return {server: updated, tools: updated.tools ?? []};
+  }
+  if (/^mcp\/[^/]+\/enabled$/.test(clean) && method === 'PATCH') {
+    const id = clean.split('/')[1];
+    const existing = await idbGet('mcp', id);
+    if (!existing) throw new Error('MCP server not found.');
+    const updated = {...existing, enabled: body?.enabled === true, updatedAt: now};
+    await idbPut('mcp', id, updated);
+    return updated;
+  }
+  if (clean === 'agents/teams' && method === 'POST') {
+    const id = crypto.randomUUID();
+    const rec = {id, name: body?.name || 'Custom Team', kind: body?.kind || 'custom', description: body?.description || '', sharedMemory: {}, enabled: true, updatedAt: now};
+    await idbPut('groups', id, rec);
+    return rec;
+  }
+  if (clean === 'control-plane' && method === 'POST') {
+    const cmd = String(body?.command || '').trim();
+    const m = cmd.match(/^\/kapron\s+([a-z]+)(?:\s+([a-z-]+))?(?:\s+([\s\S]*))?$/i);
+    if (!m) return {handled: true, error: 'Use /kapron list <skills|workflows|connectors|agents|teams|sandboxes|secrets|mcp> or /kapron provision team <business|life>.'};
+    const [, action, target = '', arg = ''] = m;
+    if (action.toLowerCase() === 'list') {
+      const t = target.toLowerCase();
+      if (t === 'secrets') return {handled: true, data: (await handleLocalApi('secrets')).secrets, summary: 'Local encrypted secrets (plaintext hidden).'};
+      if (t === 'agents') return {handled: true, data: (await handleLocalApi('agents')).agents, summary: 'Local agents.'};
+      if (t === 'teams') return {handled: true, data: (await handleLocalApi('agents')).groups, summary: 'Local teams.'};
+      if (t === 'sandboxes') return {handled: true, data: (await handleLocalApi('sandboxes')).sandboxes, summary: 'Local sandboxes.'};
+      if (t === 'mcp') return {handled: true, data: (await handleLocalApi('mcp')).servers, summary: 'Local MCP servers.'};
+      const ws = (await getLocalWorkspace()).state;
+      const key = t === 'connectors' ? 'connections' : t;
+      return {handled: true, data: ws[key] ?? [], summary: `Local ${t}: ${(ws[key] ?? []).length} item(s).`};
+    }
+    if (action.toLowerCase() === 'provision' && target.toLowerCase() === 'team') {
+      if (!body?.confirmed) return {handled: true, requiresConfirmation: true, summary: `Confirm provisioning local ${arg} team?`};
+      const res = await handleLocalApi('agents/teams/provision', {method: 'POST', body: {key: arg.toLowerCase()}});
+      return {handled: true, data: res, summary: `Provisioned ${res.group.name} (${res.agents.length} agents) locally.`};
+    }
+    return {handled: true, error: `Local control-plane action "${action} ${target}" is not supported offline.`};
+  }
+
   return null;
 }

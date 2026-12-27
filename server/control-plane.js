@@ -2,6 +2,7 @@ import {listSecrets} from './secrets.js';
 import {listSandboxes, upsertSandbox, deleteSandbox} from './sandboxes.js';
 import {listAgents, listGroups, provisionStarterTeam, setAgentStatus, upsertAgent, deleteAgent} from './agents.js';
 import {loadWorkspace} from './jobs.js';
+import {listMcpServers,upsertMcpServer,deleteMcpServer,setMcpEnabled} from './mcp.js';
 
 /**
  * Parses slash commands (e.g. "/kapron list skills") or natural-language control intents
@@ -20,7 +21,7 @@ export function parseControlCommand(text) {
       source: 'slash',
     };
   }
-  const nlList = raw.match(/^(?:list|show|view|get)\s+(?:my\s+|all\s+)?(connectors|connections|skills|workflows|agents|teams|groups|sandboxes|secrets)\b/i);
+  const nlList = raw.match(/^(?:list|show|view|get)\s+(?:my\s+|all\s+)?(connectors|connections|skills|workflows|agents|teams|groups|sandboxes|secrets|mcp)\b/i);
   if (nlList) {
     const map = {connections: 'connectors', groups: 'teams'};
     const target = nlList[1].toLowerCase();
@@ -65,6 +66,10 @@ export async function executeControlCommand(env, owner, command, {confirmed = fa
     if (target === 'secrets') {
       const secrets = await listSecrets(env, owner);
       return {handled: true, action, target, data: secrets, summary: `Found ${secrets.length} encrypted secret(s). Plaintext values are never exposed in chat.`};
+    }
+    if (target === 'mcp') {
+      const servers = await listMcpServers(env, owner);
+      return {handled: true, action, target, data: servers, summary: `Found ${servers.length} MCP server(s).`};
     }
     if (target === 'sandboxes') {
       const sandboxes = await listSandboxes(env, owner);
@@ -131,6 +136,25 @@ export async function executeControlCommand(env, owner, command, {confirmed = fa
     const payload = JSON.parse(arg || '{}');
     const created = await upsertSandbox(env, owner, payload);
     return {handled: true, action, target, data: created, summary: `Created ${created.kind} sandbox "${created.name}".`};
+  }
+
+  if (target === 'mcp') {
+    if (action === 'create') {
+      const payload = JSON.parse(arg || '{}');
+      const created = await upsertMcpServer(env, owner, payload);
+      return {handled: true, action, target, data: created, summary: `Created MCP server "${created.name}" (${created.transport}).`};
+    }
+    const servers = await listMcpServers(env, owner);
+    const match = findByIdOrName(servers, arg);
+    if (!match) return {handled: true, error: `MCP server "${arg}" not found.`};
+    if (action === 'delete') {
+      await deleteMcpServer(env, owner, match.id);
+      return {handled: true, action, target, summary: `Deleted MCP server "${match.name}".`};
+    }
+    if (action === 'enable' || action === 'disable') {
+      const updated = await setMcpEnabled(env, owner, match.id, action === 'enable');
+      return {handled: true, action, target, data: updated, summary: `MCP server "${updated.name}" ${action}d.`};
+    }
   }
 
   if (action === 'create' && target === 'agent') {

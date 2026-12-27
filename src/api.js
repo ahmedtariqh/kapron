@@ -1,4 +1,5 @@
 import {providerRequest,sse,extractText,providerError} from '../server/providers.js';
+import {extractReasoning} from '../server/reasoning.js';
 import {parseJsonObject,responseSchema} from '../server/structured.js';
 import {reportedUsage} from '../server/model-policy.js';
 
@@ -72,7 +73,7 @@ export async function streamRun({connection,model,context,options,user,signal,on
     response=await api('runs',{method:'POST',body:{...input,...(key?{deviceKey:key}:{})},signal});
   }
   const structured=options?.responseFormat==='json_object';
-  let text='',done=false,usage,upstreamModel,finishReason;
+  let text='',done=false,usage,upstreamModel,finishReason,inThink=false;
   for await(const event of sse(response)){
     if(event.error) throw new Error(typeof event.error==='string'?event.error:'The provider ended the stream with an error.');
     if(event.done) done=true;
@@ -81,12 +82,23 @@ export async function streamRun({connection,model,context,options,user,signal,on
     if(observed)usage={...usage,...observed};
     const identity=direct?(event.model??event.modelVersion):event.upstreamModel;
     if(typeof identity==='string'&&/^[\w.:/\-]{1,160}$/.test(identity))upstreamModel=identity;
+    if(direct&&!structured){
+      const thought=extractReasoning(connection.provider,event);
+      if(thought){
+        if(!inThink){text+='<think>';inThink=true;}
+        text+=thought;
+        if(text.length>60_000)throw new Error('The reply exceeded the response size limit.');
+        onDelta(text);
+      }
+    }
     const part=direct?extractText(connection.provider,event):event.delta;
     if(typeof part!=='string' || !part)continue;
+    if(inThink){text+='</think>\n\n';inThink=false;}
     text+=part;
     if(text.length>60_000)throw new Error('The reply exceeded the response size limit.');
     if(!structured)onDelta(text);
   }
+  if(inThink){text+='</think>';if(!structured)onDelta(text);}
   if(!direct&&!done)throw new Error('The reply stream disconnected before completion.');
   if(!text)throw new Error('The provider returned no visible text.');
   if(structured){

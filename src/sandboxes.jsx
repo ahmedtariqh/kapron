@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Container,Play,Plus,Server,Trash2} from 'lucide-react';
-import {api} from './api.js';
+import {get} from './api.js';
 
 export function SandboxesConsole({onToast}){
   const [sandboxes,setSandboxes]=useState([]);
@@ -12,7 +12,7 @@ export function SandboxesConsole({onToast}){
 
   async function refresh(){
     try{
-      const [sb,sec]=await Promise.all([api('sandboxes'),api('secrets')]);
+      const [sb,sec]=await Promise.all([get('sandboxes'),get('secrets')]);
       setSandboxes(sb.sandboxes??[]);
       setSecrets(sec.secrets??[]);
     }catch(e){setError(e.message);}
@@ -22,7 +22,7 @@ export function SandboxesConsole({onToast}){
   async function submit(e){
     e.preventDefault();setBusy(true);setError('');
     try{
-      await api('sandboxes',{method:'POST',body:form});
+      await get('sandboxes',{method:'POST',body:form});
       setForm({name:'',kind:'local',endpoint:'',secretId:'',image:'node:22-alpine',cpuLimit:1,memoryMb:512,ttlSeconds:300,networkPolicy:'none'});
       await refresh();
       onToast?.('Sandbox environment saved');
@@ -32,14 +32,14 @@ export function SandboxesConsole({onToast}){
   async function probe(sb){
     setError('');
     try{
-      const res=await api(`sandboxes/${sb.id}/probe`,{method:'POST'});
+      const res=await get(`sandboxes/${sb.id}/probe`,{method:'POST'});
       setResult({id:sb.id,kind:'health',text:JSON.stringify(res,null,2)});
     }catch(e){setError(e.message);}
   }
 
   async function remove(sb){
     try{
-      await api(`sandboxes/${sb.id}`,{method:'DELETE'});
+      await get(`sandboxes/${sb.id}`,{method:'DELETE'});
       await refresh();
       onToast?.('Sandbox removed');
     }catch(e){setError(e.message);}

@@ -25,3 +25,7 @@
 .message-code { position: relative; text-align: start; }
 .message-code > button { display: flex; margin-inline-start: auto; }
 .file-preview { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.reasoning-block{margin:0 0 12px;border:1px solid var(--border,#e5e7eb);border-radius:10px;background:rgba(127,127,127,.06);padding:8px 12px}
+.reasoning-summary{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:.86rem;font-weight:600;opacity:.85;list-style:none}
+.reasoning-body{margin-top:8px;padding-top:8px;border-top:1px solid var(--border,#e5e7eb);font-size:.85rem;line-height:1.5;white-space:pre-wrap;opacity:.85}

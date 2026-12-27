@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Bot,Pause,Play,Plus,Trash2,Users,Zap} from 'lucide-react';
-import {api} from './api.js';
+import {get} from './api.js';
 
 export function AgentsConsole({onToast}){
   const [groups,setGroups]=useState([]);
@@ -14,7 +14,7 @@ export function AgentsConsole({onToast}){
 
   async function refresh(){
     try{
-      const [a,sb,sec]=await Promise.all([api('agents'),api('sandboxes'),api('secrets')]);
+      const [a,sb,sec]=await Promise.all([get('agents'),get('sandboxes'),get('secrets')]);
       setGroups(a.groups??[]);
       setAgents(a.agents??[]);
       setLogs(a.logs??[]);
@@ -27,7 +27,7 @@ export function AgentsConsole({onToast}){
   async function provision(team){
     setBusy(true);setError('');
     try{
-      await api('agents/teams/provision',{method:'POST',body:{key:team}});
+      await get('agents/teams/provision',{method:'POST',body:{key:team}});
       await refresh();
       onToast?.(`Provisioned ${team==='business'?'Business Ops':'Life OS'} team`);
     }catch(e){setError(e.message);}finally{setBusy(false);}
@@ -36,7 +36,7 @@ export function AgentsConsole({onToast}){
   async function createAgent(e){
     e.preventDefault();setBusy(true);setError('');
     try{
-      await api('agents',{method:'POST',body:form});
+      await get('agents',{method:'POST',body:form});
       setForm({name:'',groupId:'',role:'worker',intervalMs:60000,sandboxId:'',prompt:'',secretIds:[]});
       await refresh();
       onToast?.('Micro-agent created');
@@ -46,7 +46,7 @@ export function AgentsConsole({onToast}){
   async function toggle(agent){
     try{
       const next=agent.status==='running'?'paused':'running';
-      await api(`agents/${agent.id}/status`,{method:'PATCH',body:{status:next}});
+      await get(`agents/${agent.id}/status`,{method:'PATCH',body:{status:next}});
       await refresh();
       onToast?.(`${agent.name} is now ${next}`);
     }catch(e){setError(e.message);}
@@ -54,7 +54,7 @@ export function AgentsConsole({onToast}){
 
   async function runNow(agent){
     try{
-      await api(`agents/${agent.id}/tick`,{method:'POST'});
+      await get(`agents/${agent.id}/tick`,{method:'POST'});
       await refresh();
       onToast?.(`Ran ${agent.name} once`);
     }catch(e){setError(e.message);}
@@ -62,7 +62,7 @@ export function AgentsConsole({onToast}){
 
   async function remove(agent){
     try{
-      await api(`agents/${agent.id}`,{method:'DELETE'});
+      await get(`agents/${agent.id}`,{method:'DELETE'});
       await refresh();
       onToast?.('Agent removed');
     }catch(e){setError(e.message);}

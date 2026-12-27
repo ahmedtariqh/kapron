@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {KeyRound,Plus,RefreshCw,ShieldCheck,Trash2} from 'lucide-react';
-import {api} from './api.js';
+import {get} from './api.js';
 
 const SCOPES=['global','agent','group','connector','sandbox','workflow'];
 
@@ -14,7 +14,7 @@ export function SecretsVault({onToast}){
 
   async function refresh(){
     try{
-      const data=await api('secrets');
+      const data=await get('secrets');
       setSecrets(data.secrets??[]);
       setAudit(data.audit??[]);
     }catch(e){setError(e.message);}
@@ -25,7 +25,7 @@ export function SecretsVault({onToast}){
     e.preventDefault();setBusy(true);setError('');
     try{
       const path=editing?`secrets/${editing.id}`:'secrets';
-      await api(path,{method:editing?'PUT':'POST',body:form});
+      await get(path,{method:editing?'PUT':'POST',body:form});
       setForm({name:'',scope:'global',scopeId:'',description:'',expiresAt:'',value:''});
       setEditing(null);
       await refresh();
@@ -35,7 +35,7 @@ export function SecretsVault({onToast}){
 
   async function remove(item){
     try{
-      await api(`secrets/${item.id}`,{method:'DELETE'});
+      await get(`secrets/${item.id}`,{method:'DELETE'});
       await refresh();
       onToast?.('Secret removed from vault');
     }catch(err){setError(err.message);}

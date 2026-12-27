@@ -19,6 +19,8 @@ import {putSecret,listSecrets,deleteSecret,getSecretAudit} from './secrets.js';
 import {upsertSandbox,listSandboxes,deleteSandbox,executeInSandbox,probeSandboxHealth} from './sandboxes.js';
 import {upsertGroup,listGroups,deleteGroup,upsertAgent,listAgents,setAgentStatus,deleteAgent,listAgentLogs,provisionStarterTeam,runAgentOnce,tickAgents} from './agents.js';
 import {executeControlCommand} from './control-plane.js';
+import {upsertMcpServer,listMcpServers,deleteMcpServer,setMcpEnabled,discoverMcpTools,callMcpTool} from './mcp.js';
+import {extractReasoning} from './reasoning.js';
 
 const noCache={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 class Problem extends Error { constructor(status,message){super(message);this.status=status;} }
@@ -219,7 +221,7 @@ async function run(request,env,owner) {
     }
     if(!upstream.ok){await upstream.body?.cancel();throw new Problem(502,providerError(upstream.status));}
     const chunks=(async function*(){
-      let count=0, usage, upstreamModel, finishReason, structuredText='';
+      let count=0, usage, upstreamModel, finishReason, structuredText='', inThink=false;
       const structured=input.options?.responseFormat==='json_object';
       for await (const event of sse(upstream)) {
         const observed=reportedUsage(connection.provider,event);
@@ -229,12 +231,25 @@ async function run(request,env,owner) {
         const reason=event.choices?.[0]?.finish_reason??event.candidates?.[0]?.finishReason;
         if(['length','MAX_TOKENS'].includes(reason))finishReason='length';
         if(['content_filter','SAFETY','RECITATION'].includes(reason))finishReason='content_filter';
+        if(!structured){
+          const thought=extractReasoning(connection.provider,event);
+          if(thought){
+            const piece=(!inThink?'<think>':'')+thought;
+            inThink=true;
+            count+=piece.length;
+            if(count>60_000) throw new Error('The reply exceeded the response size limit.');
+            yield piece;
+          }
+        }
         const chunk=extractText(connection.provider,event);
         if(!chunk) continue;
-        count+=chunk.length;
+        const out=inThink?'</think>\n\n'+chunk:chunk;
+        inThink=false;
+        count+=out.length;
         if(count>60_000) throw new Error('The reply exceeded the response size limit.');
-        if(structured)structuredText+=chunk;else yield chunk;
+        if(structured)structuredText+=chunk;else yield out;
       }
+      if(inThink&&!structured)yield '</think>';
       if(!count) throw new Error('The provider returned no visible text.');
       if(structured){
         if(finishReason)throw new Error('The provider stopped before completing the JSON response.');
@@ -613,6 +628,24 @@ async function api(request,env,path) {
   const agentRoute=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})$/);
   if(agentRoute&&method==='PUT')return json(await upsertAgent(env,owner.id,await readJson(request,24000),agentRoute[1]));
   if(agentRoute&&method==='DELETE')return json(await deleteAgent(env,owner.id,agentRoute[1]));
+
+  if(path==='/api/mcp'&&method==='GET')return json({servers:await listMcpServers(env,owner.id)});
+  if(path==='/api/mcp'&&method==='POST')return json(await upsertMcpServer(env,owner.id,await readJson(request,16000)),201);
+  const mcpDiscover=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/discover$/);
+  if(mcpDiscover&&method==='POST')return json(await discoverMcpTools(env,owner.id,mcpDiscover[1]));
+  const mcpCall=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/call$/);
+  if(mcpCall&&method==='POST'){
+    const body=await readJson(request,32000);
+    return json(await callMcpTool(env,owner.id,mcpCall[1],body?.toolName,body?.args));
+  }
+  const mcpEnabled=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})\/enabled$/);
+  if(mcpEnabled&&method==='PATCH'){
+    const body=await readJson(request,1000);
+    return json(await setMcpEnabled(env,owner.id,mcpEnabled[1],body?.enabled===true));
+  }
+  const mcpRoute=path.match(/^\/api\/mcp\/([a-zA-Z0-9-]{1,80})$/);
+  if(mcpRoute&&method==='PUT')return json(await upsertMcpServer(env,owner.id,await readJson(request,16000),mcpRoute[1]));
+  if(mcpRoute&&method==='DELETE')return json(await deleteMcpServer(env,owner.id,mcpRoute[1]));
 
   if(path==='/api/control-plane'&&method==='POST'){
     const body=await readJson(request,24000);

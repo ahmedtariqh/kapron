@@ -15,6 +15,10 @@ import {voiceRequest} from './voice.js';
 import {mediaRequest} from './media.js';
 import {decideWithJev} from './decision-service.js';
 import {apiKeyOwner,changeJob,createApiKey,createShare,enqueueJob,getJob,listApiKeys,listJobs,listShares,loadWorkspace,replayJob,revokeApiKey,revokeShare,runIdFor,setSchedule,sharedSnapshot,tickJobs} from './jobs.js';
+import {putSecret,listSecrets,deleteSecret,getSecretAudit} from './secrets.js';
+import {upsertSandbox,listSandboxes,deleteSandbox,executeInSandbox,probeSandboxHealth} from './sandboxes.js';
+import {upsertGroup,listGroups,deleteGroup,upsertAgent,listAgents,setAgentStatus,deleteAgent,listAgentLogs,provisionStarterTeam,runAgentOnce,tickAgents} from './agents.js';
+import {executeControlCommand} from './control-plane.js';
 
 const noCache={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer'};
 class Problem extends Error { constructor(status,message){super(message);this.status=status;} }
@@ -272,7 +276,7 @@ async function searchWeb(env,owner,prompt,signal=new AbortController().signal){
   });
   return mediaRequest({operation:'search',prompt,key,signal,fetcher:env.MEDIA_FETCH??fetch});
 }
-const tick=env=>tickJobs(env,executeJobModel,(env,id,...args)=>decision(env,{id},...args),searchWeb);
+const tick=async env=>{await tickJobs(env,executeJobModel,(env,id,...args)=>decision(env,{id},...args),searchWeb);await tickAgents(env);};
 
 async function integrationModels(env,owner){
   const state=await loadWorkspace(env,owner);
@@ -564,6 +568,57 @@ async function api(request,env,path) {
   if(accessKey&&method==='DELETE'){
     await revokeApiKey(env,owner.id,accessKey[1]);return json({removed:true});
   }
+  if(path==='/api/secrets'&&method==='GET'){
+    return json({secrets:await listSecrets(env,owner.id),audit:await getSecretAudit(env,owner.id)});
+  }
+  if(path==='/api/secrets'&&method==='POST'){
+    return json(await putSecret(env,owner.id,await readJson(request,16000)),201);
+  }
+  const secretRoute=path.match(/^\/api\/secrets\/([a-zA-Z0-9-]{1,80})$/);
+  if(secretRoute&&method==='PUT')return json(await putSecret(env,owner.id,await readJson(request,16000),secretRoute[1]));
+  if(secretRoute&&method==='DELETE')return json(await deleteSecret(env,owner.id,secretRoute[1]));
+
+  if(path==='/api/sandboxes'&&method==='GET')return json({sandboxes:await listSandboxes(env,owner.id)});
+  if(path==='/api/sandboxes'&&method==='POST')return json(await upsertSandbox(env,owner.id,await readJson(request,16000)),201);
+  const sandboxProbe=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})\/probe$/);
+  if(sandboxProbe&&method==='POST')return json(await probeSandboxHealth(env,owner.id,sandboxProbe[1]));
+  const sandboxExec=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})\/exec$/);
+  if(sandboxExec&&method==='POST')return json(await executeInSandbox(env,owner.id,sandboxExec[1],await readJson(request,90000)));
+  const sandboxRoute=path.match(/^\/api\/sandboxes\/([a-zA-Z0-9-]{1,80})$/);
+  if(sandboxRoute&&method==='PUT')return json(await upsertSandbox(env,owner.id,await readJson(request,16000),sandboxRoute[1]));
+  if(sandboxRoute&&method==='DELETE')return json(await deleteSandbox(env,owner.id,sandboxRoute[1]));
+
+  if(path==='/api/agents'&&method==='GET'){
+    return json({groups:await listGroups(env,owner.id),agents:await listAgents(env,owner.id),logs:await listAgentLogs(env,owner.id)});
+  }
+  if(path==='/api/agents'&&method==='POST')return json(await upsertAgent(env,owner.id,await readJson(request,24000)),201);
+  if(path==='/api/agents/teams'&&method==='POST')return json(await upsertGroup(env,owner.id,await readJson(request,8000)),201);
+  if(path==='/api/agents/teams/provision'&&method==='POST'){
+    const body=await readJson(request,4000);
+    return json(await provisionStarterTeam(env,owner.id,body?.key,{status:body?.status||'paused',sandboxId:body?.sandboxId||null}),201);
+  }
+  const teamRoute=path.match(/^\/api\/agents\/teams\/([a-zA-Z0-9-]{1,80})$/);
+  if(teamRoute&&method==='DELETE')return json(await deleteGroup(env,owner.id,teamRoute[1]));
+  const agentStatus=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})\/status$/);
+  if(agentStatus&&method==='PATCH'){
+    const body=await readJson(request,2000);
+    return json(await setAgentStatus(env,owner.id,agentStatus[1],body?.status));
+  }
+  const agentTick=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})\/tick$/);
+  if(agentTick&&method==='POST'){
+    const row=await env.DB.prepare('SELECT * FROM kapron_agents WHERE owner=? AND id=?').bind(owner.id,agentTick[1]).first();
+    if(!row)throw new Problem(404,'Agent not found.');
+    return json(await runAgentOnce(env,owner.id,row));
+  }
+  const agentRoute=path.match(/^\/api\/agents\/([a-zA-Z0-9-]{1,80})$/);
+  if(agentRoute&&method==='PUT')return json(await upsertAgent(env,owner.id,await readJson(request,24000),agentRoute[1]));
+  if(agentRoute&&method==='DELETE')return json(await deleteAgent(env,owner.id,agentRoute[1]));
+
+  if(path==='/api/control-plane'&&method==='POST'){
+    const body=await readJson(request,24000);
+    return json(await executeControlCommand(env,owner.id,body?.command??'',{confirmed:body?.confirmed===true}));
+  }
+
   if(path==='/api/runs' && method==='POST') return run(request,env,owner);
   return json({error:'Route not found.'},404);
 }

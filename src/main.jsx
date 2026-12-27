@@ -2,7 +2,7 @@ import {isValidElement,useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-import {ArrowDown,ArrowDownToLine,ArrowRight,ArrowUp,ArrowUpRight,Bookmark,BookOpen,Brain,Copy,Folder,Gem,GitBranch,Image,KeyRound,Mic,Volume2,Menu,MessageSquare,PanelRight,Paperclip,Pencil,Plus,Quote,Search,Settings2,Sparkles,Square,ThumbsDown,ThumbsUp,Trash2,X,Zap} from 'lucide-react';
+import {ArrowDown,ArrowDownToLine,ArrowRight,ArrowUp,ArrowUpRight,Bookmark,Bot,Container,Plug,ShieldCheck,BookOpen,Brain,Copy,Folder,Gem,GitBranch,Image,KeyRound,Mic,Volume2,Menu,MessageSquare,PanelRight,Paperclip,Pencil,Plus,Quote,Search,Settings2,Sparkles,Square,ThumbsDown,ThumbsUp,Trash2,X,Zap} from 'lucide-react';
 import {providers,isGateway} from '../server/providers.js';
 import {defaultContext,getConnection,initial,memoryContext,modelOptions,selectedMemory} from '../server/state.js';
 import {estimateRun} from '../server/model-policy.js';
@@ -17,6 +17,12 @@ import {ArtifactEditor,ShareControls,SharedView} from './artifacts.jsx';
 import {formatSources,searchSources,Studio} from './studio.jsx';
 import {Collaboration} from './collaboration.jsx';
 import {Integrations} from './integrations.jsx';
+import {AgentsConsole} from './agents.jsx';
+import {SandboxesConsole} from './sandboxes.jsx';
+import {SecretsVault} from './secrets.jsx';
+import {McpConsole} from './mcp.jsx';
+import {ReasoningBlock} from './reasoning.jsx';
+import {splitReasoning} from '../server/reasoning.js';
 import {ChatHistory,ChatImport} from './history.jsx';
 import {WorkspaceSearch} from './workspace-search.jsx';
 import {WorkspaceLibrary} from './workspace-library.jsx';
@@ -76,13 +82,14 @@ function Intro({project,onStarter}){
 }
 function Message({message,onInspect,onCopy,onArtifact,onBranch,onQuote,onMark,onRerun,onRetry,onContinue,onRemember,live}){
   const own=message.role==='user';
+  const parsed=!own&&message.text?splitReasoning(message.text):{reasoning:'',answer:message.text??'',thinkingInProgress:false};
   return <article className={'message '+(own?'human':'assistant')} aria-label={own?'Your message':'Assistant reply'}>
     {!own&&<div className="message-avatar">{message.gemName?<Gem size={17}/>:<img src="/icon.svg" alt=""/>}</div>}
     <div className="message-body">
       {!own&&<div className="message-label"><strong>{message.gemName||'Assistant'}</strong>{message.providerName&&<span>{message.providerName}</span>}{message.stopped&&<span>Stopped</span>}</div>}
       <div className={'message-text'+(live?' live':'')}>
-        {own?<span dir="auto">{message.text}</span>:message.text?<div dir="auto"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,a:({children,href})=><a href={href} target="_blank" rel="noreferrer">{children}</a>,
-          pre:({children})=><div className="message-code" dir="ltr">{!live&&<button className="plain-button" onClick={()=>onCopy(renderedText(children))}><Copy size={14}/>Copy code</button>}<pre>{children}</pre></div>}}>{message.options?.responseFormat==='json_object'?'```json\n'+message.text+'\n```':message.text}</ReactMarkdown></div>:live?<span className="typing" aria-label="Waiting for reply"><i/><i/><i/></span>:null}
+        {own?<span dir="auto">{message.text}</span>:message.text?<div dir="auto"><ReasoningBlock reasoning={parsed.reasoning} thinkingInProgress={live&&parsed.thinkingInProgress} durationMs={message.latencyMs}/>{parsed.answer?<ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml components={{img:()=>null,a:({children,href})=><a href={href} target="_blank" rel="noreferrer">{children}</a>,
+          pre:({children})=><div className="message-code" dir="ltr">{!live&&<button className="plain-button" onClick={()=>onCopy(renderedText(children))}><Copy size={14}/>Copy code</button>}<pre>{children}</pre></div>}}>{message.options?.responseFormat==='json_object'?'```json\n'+parsed.answer+'\n```':parsed.answer}</ReactMarkdown>:null}</div>:live?<span className="typing" aria-label="Waiting for reply"><i/><i/><i/></span>:null}
       </div>
       {message.error&&<p className="form-error" role="alert">{message.error}</p>}
       {own&&onBranch&&<div className="message-actions"><IconButton Icon={GitBranch} label="Branch from this message" onClick={onBranch}/></div>}
@@ -596,7 +603,7 @@ function Workspace(){
       <button className="nav-item" disabled={running} onClick={startTemporary}><MessageSquare size={16}/>Temporary chat</button>
       <button className="nav-item" onClick={()=>setDialog({type:'history'})}><BookOpen size={16}/>Chat history</button>
       <div className="sidebar-nav"><p className="eyebrow">WORKSPACE</p>
-        {[['home','Home',Folder],['projects','Projects',Folder],['notebooks','Notebooks',BookOpen],['goals','Goals',Bookmark],['library','Library',BookOpen],['shared','Shared projects',Folder],['gems','Gems',Gem],['memory','Memory',Brain],['skills','Skills',Zap],['knowledge','Knowledge',BookOpen],['workflows','Workflows',GitBranch],['jobs','Cowork',Zap],['research','Research',Search],['artifacts','Canvas',Pencil],['studio','Studio',Image],['integrations','Integrations',BookOpen],['connections','Connections',KeyRound],['arena','Model arena',GitBranch]].map(([v,label,Icon])=><button key={v} className={'nav-item'+(view===v?' selected':'')} onClick={()=>navigate(v)}><Icon size={17}/>{label}</button>)}
+        {[['home','Home',Folder],['projects','Projects',Folder],['notebooks','Notebooks',BookOpen],['goals','Goals',Bookmark],['library','Library',BookOpen],['shared','Shared projects',Folder],['gems','Gems',Gem],['memory','Memory',Brain],['skills','Skills',Zap],['knowledge','Knowledge',BookOpen],['workflows','Workflows',GitBranch],['jobs','Cowork',Zap],['research','Research',Search],['artifacts','Canvas',Pencil],['studio','Studio',Image],['agents','Agents & Teams',Bot],['sandboxes','Sandboxes',Container],['secrets','Secrets',ShieldCheck],['mcp','MCP Tools',Plug],['integrations','Integrations',BookOpen],['connections','Connections',KeyRound],['arena','Model arena',GitBranch]].map(([v,label,Icon])=><button key={v} className={'nav-item'+(view===v?' selected':'')} onClick={()=>navigate(v)}><Icon size={17}/>{label}</button>)}
       </div>
       <div className="recent">
         <div className="recent-label"><p className="eyebrow">{projectId?project?.name||'PROJECT CHATS':'RECENT CHATS'}</p>{projectId&&<IconButton Icon={X} label="Show all chats" onClick={()=>{setProjectId(null);setChatId(null);}}/>}</div>
@@ -696,6 +703,10 @@ function Workspace(){
         {view==='research'&&<Research state={state} onQueue={queueJob} onSearchSettings={()=>navigate('studio')}/>}
         {view==='studio'&&<Studio state={state} user={user} vaultAvailable={session.vaultAvailable} onArtifact={(name,text)=>setDialog({type:'artifact',entity:{name,text}})}/>}
         {view==='integrations'&&<Integrations configured={integrations.notebooklm?.configured} onTask={notebook=>setDialog({type:'task',notebook})}/>}
+        {view==='agents'&&<AgentsConsole onToast={show}/>}
+        {view==='sandboxes'&&<SandboxesConsole onToast={show}/>}
+        {view==='secrets'&&<SecretsVault onToast={show}/>}
+        {view==='mcp'&&<McpConsole onToast={show}/>}
         {view==='jobs'&&<Jobs onSkill={(run,output)=>setDialog({type:'resource',kind:'skill',seed:{name:run.definition.name.slice(0,80),description:'Draft from a completed run',projectId:run.definition.projectId,family:'general',text:('Describe how to reproduce this reviewed result. Replace this example with safe, reusable instructions.\n\nExample output:\n'+output.text).slice(0,40000),enabled:false}})} key={selectedRun??'job-list'} initialRun={selectedRun} onCreate={()=>setDialog({type:'task'})} onArtifact={(name,text,runId)=>setDialog({type:'artifact',entity:{name,text,origin:{kind:'run',id:runId}}})}/>}
         {view==='artifacts'&&<><PageTitle Icon={Pencil} title="Canvas" description="Edit a document or code draft, preview it, and export the file." action="New artifact" onAction={()=>setDialog({type:'artifact'})}/>
           <CardGrid items={state.artifacts??[]} Icon={Pencil} emptyTitle="Open a new canvas" emptyDescription="Start a document, table, or code draft." onCreate={()=>setDialog({type:'artifact'})} onEdit={entity=>setDialog({type:'artifact',entity})}

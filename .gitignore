@@ -11,6 +11,5 @@ test-results/
 playwright-report/
 __pycache__/
 .venv/
-wrangler.jsonc
 
 .venv-notebook/

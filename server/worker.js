@@ -12,6 +12,7 @@ import {authConfig,authenticate,authenticatedOwner,completeAuth,deviceOwner,star
 import {collaboration} from './collaboration.js';
 import {notebookAvailable,notebookCall} from './notebooklm.js';
 import {voiceRequest} from './voice.js';
+import {whisprTranscribe,whisprCleanup} from './dictation.js';
 import {mediaRequest} from './media.js';
 import {decideWithJev} from './decision-service.js';
 import {apiKeyOwner,changeJob,createApiKey,createShare,enqueueJob,getJob,listApiKeys,listJobs,listShares,loadWorkspace,replayJob,revokeApiKey,revokeShare,runIdFor,setSchedule,sharedSnapshot,tickJobs} from './jobs.js';
@@ -510,6 +511,14 @@ async function api(request,env,path) {
     const chat=state.chats.find(c=>c.id===input.chatId);
     if(!chat)throw new Problem(404,'Chat unavailable for routing.');
     return json(await decision(env,owner,state,chat,input.scope,input.prompt,request));
+  }
+  if(path==='/api/whispr/transcribe'&&method==='POST'){
+    const input=await readJson(request,5800000);
+    return json(await whisprTranscribe({input,request,fetcher:env.VOICE_FETCH??fetch}));
+  }
+  if(path==='/api/whispr/cleanup'&&method==='POST'){
+    const input=await readJson(request,200000);
+    return json(await whisprCleanup({input,request,fetcher:env.VOICE_FETCH??fetch}));
   }
   const voice=path.match(/^\/api\/voice\/(live|transcribe)$/);
   if(voice&&method==='POST'){

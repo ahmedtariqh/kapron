@@ -1,8 +1,8 @@
 import {initial} from '../server/state.js';
 
 const DB_NAME = 'kapron-local-hybrid';
-const DB_VERSION = 1;
-const STORES = ['meta', 'workspace', 'secrets', 'agents', 'groups', 'agentLogs', 'sandboxes', 'mcp'];
+const DB_VERSION = 2;
+const STORES = ['meta', 'workspace', 'secrets', 'agents', 'groups', 'agentLogs', 'sandboxes', 'mcp', 'whispr'];
 const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 
 function hasIdb() {
@@ -338,4 +338,55 @@ export async function handleLocalApi(path, {method = 'GET', body} = {}) {
   }
 
   return null;
+}
+
+
+import {DEFAULT_WHISPR_SETTINGS, DEFAULT_TONE_STYLES} from './whispr-engine.js';
+
+const WHISPR_LS_KEY = 'kapron:whispr-state:v1';
+
+export function defaultWhisprState() {
+  return {
+    settings: {...DEFAULT_WHISPR_SETTINGS},
+    dictionary: ['Kapron', 'OpenWhispr', 'Cloudflare', 'MCP'],
+    autoLearned: [],
+    snippets: [
+      {id: 'snip-date', trigger: 'today date', replacement: '{{date_long}}'},
+      {id: 'snip-sig', trigger: 'my signoff', replacement: 'Best regards,\n{{name}}'},
+    ],
+    toneStyles: {...DEFAULT_TONE_STYLES},
+    history: [],
+    notes: [],
+  };
+}
+
+export async function getWhisprState() {
+  const base = defaultWhisprState();
+  let saved = null;
+  try { saved = await idbGet('whispr', 'state'); } catch {}
+  if (!saved) {
+    try {
+      const raw = localStorage.getItem(WHISPR_LS_KEY);
+      if (raw) saved = JSON.parse(raw);
+    } catch {}
+  }
+  if (!saved || typeof saved !== 'object') return base;
+  return {
+    ...base,
+    ...saved,
+    settings: {...base.settings, ...(saved.settings || {})},
+    toneStyles: {...base.toneStyles, ...(saved.toneStyles || {})},
+    dictionary: Array.isArray(saved.dictionary) ? saved.dictionary : base.dictionary,
+    autoLearned: Array.isArray(saved.autoLearned) ? saved.autoLearned : [],
+    snippets: Array.isArray(saved.snippets) ? saved.snippets : base.snippets,
+    history: Array.isArray(saved.history) ? saved.history : [],
+    notes: Array.isArray(saved.notes) ? saved.notes : [],
+  };
+}
+
+export async function saveWhisprState(nextState) {
+  const payload = {...nextState, updatedAt: new Date().toISOString()};
+  try { await idbPut('whispr', 'state', payload); } catch {}
+  try { localStorage.setItem(WHISPR_LS_KEY, JSON.stringify(payload)); } catch {}
+  return payload;
 }

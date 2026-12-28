@@ -41,6 +41,9 @@ import {WorkspacePortability} from './workspace-portability.jsx';
 import {exportWorkspace,restoreWorkspaceBackup} from './workspace-backup.js';
 import {exportChatBundle,findChats,importChatBundle} from './chat-library.js';
 import {Dictation,LiveVoice,LiveVoiceButton} from './voice.jsx';
+import {WhisprHub} from './whispr.jsx';
+import {FloatingBubble} from './floating-bubble.jsx';
+import {defaultWhisprState,getWhisprState,saveWhisprState} from './local-store.js';
 import {attachmentAccept,attachmentText,isPdf} from './attachments.js';
 import './style.css';
 
@@ -118,6 +121,15 @@ function Workspace(){
   const [selection,setSelection]=useState(null),[live,setLive]=useState(null),[running,setRunning]=useState(false);
   const [toast,setToast]=useState(''),[notice,setNotice]=useState(''),[inspect,setInspect]=useState(null),[offline,setOffline]=useState(!navigator.onLine);
   const [install,setInstall]=useState(null),[selectedRun,setSelectedRun]=useState(null);
+  const [whisprState,setWhisprState]=useState(()=>defaultWhisprState());
+  useEffect(()=>{getWhisprState().then(setWhisprState).catch(()=>{});},[]);
+  const updateWhispr=(updater)=>{
+    setWhisprState(prev=>{
+      const next=typeof updater==='function'?updater(prev):updater;
+      saveWhisprState(next).catch(()=>{});
+      return next;
+    });
+  };
   const fileInput=useRef(null),composer=useRef(null),list=useRef(null),scrollLock=useRef(false);
   const state=data?.state??initial();
   const temporary=!!temporaryChat;
@@ -621,7 +633,7 @@ function Workspace(){
       <button className="nav-item" disabled={running} onClick={startTemporary}><MessageSquare size={16}/>Temporary chat</button>
       <button className="nav-item" onClick={()=>setDialog({type:'history'})}><BookOpen size={16}/>Chat history</button>
       <div className="sidebar-nav"><p className="eyebrow">WORKSPACE</p>
-        {[['home','Home',Folder],['projects','Projects',Folder],['notebooks','Notebooks',BookOpen],['goals','Goals',Bookmark],['library','Library',BookOpen],['shared','Shared projects',Folder],['gems','Gems',Gem],['memory','Memory',Brain],['skills','Skills',Zap],['knowledge','Knowledge',BookOpen],['workflows','Workflows',GitBranch],['jobs','Cowork',Zap],['research','Research',Search],['artifacts','Canvas',Pencil],['studio','Studio',Image],['agents','Agents & Teams',Bot],['sandboxes','Sandboxes',Container],['secrets','Secrets',ShieldCheck],['mcp','MCP Tools',Plug],['integrations','Integrations',BookOpen],['connections','Connections',KeyRound],['arena','Model arena',GitBranch]].map(([v,label,Icon])=><button key={v} className={'nav-item'+(view===v?' selected':'')} onClick={()=>navigate(v)}><Icon size={17}/>{label}</button>)}
+        {[['home','Home',Folder],['whispr','Whispr',Mic],['projects','Projects',Folder],['notebooks','Notebooks',BookOpen],['goals','Goals',Bookmark],['library','Library',BookOpen],['shared','Shared projects',Folder],['gems','Gems',Gem],['memory','Memory',Brain],['skills','Skills',Zap],['knowledge','Knowledge',BookOpen],['workflows','Workflows',GitBranch],['jobs','Cowork',Zap],['research','Research',Search],['artifacts','Canvas',Pencil],['studio','Studio',Image],['agents','Agents & Teams',Bot],['sandboxes','Sandboxes',Container],['secrets','Secrets',ShieldCheck],['mcp','MCP Tools',Plug],['integrations','Integrations',BookOpen],['connections','Connections',KeyRound],['arena','Model arena',GitBranch]].map(([v,label,Icon])=><button key={v} className={'nav-item'+(view===v?' selected':'')} onClick={()=>navigate(v)}><Icon size={17}/>{label}</button>)}
       </div>
       <div className="recent">
         <div className="recent-label"><p className="eyebrow">{projectId?project?.name||'PROJECT CHATS':'RECENT CHATS'}</p>{projectId&&<IconButton Icon={X} label="Show all chats" onClick={()=>{setProjectId(null);setChatId(null);}}/>}</div>
@@ -725,6 +737,9 @@ function Workspace(){
         {view==='sandboxes'&&<SandboxesConsole onToast={show}/>}
         {view==='secrets'&&<SecretsVault onToast={show}/>}
         {view==='mcp'&&<McpConsole onToast={show}/>}
+        {view==='whispr'&&<WhisprHub whisprState={whisprState} onUpdateWhispr={updateWhispr} user={session?.user} onToast={show}
+          onInsertToChat={text=>{changeDraft([draft,text].filter(Boolean).join(draft.endsWith(' ')?'':' ').slice(0,24000));navigate('chat');requestAnimationFrame(()=>composer.current?.focus());}}
+          onSendToChat={text=>{changeDraft(text.slice(0,24000));navigate('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>}
         {view==='jobs'&&<Jobs onSkill={(run,output)=>setDialog({type:'resource',kind:'skill',seed:{name:run.definition.name.slice(0,80),description:'Draft from a completed run',projectId:run.definition.projectId,family:'general',text:('Describe how to reproduce this reviewed result. Replace this example with safe, reusable instructions.\n\nExample output:\n'+output.text).slice(0,40000),enabled:false}})} key={selectedRun??'job-list'} initialRun={selectedRun} onCreate={()=>setDialog({type:'task'})} onArtifact={(name,text,runId)=>setDialog({type:'artifact',entity:{name,text,origin:{kind:'run',id:runId}}})}/>}
         {view==='artifacts'&&<><PageTitle Icon={Pencil} title="Canvas" description="Edit a document or code draft, preview it, and export the file." action="New artifact" onAction={()=>setDialog({type:'artifact'})}/>
           <CardGrid items={state.artifacts??[]} Icon={Pencil} emptyTitle="Open a new canvas" emptyDescription="Start a document, table, or code draft." onCreate={()=>setDialog({type:'artifact'})} onEdit={entity=>setDialog({type:'artifact',entity})}
@@ -760,6 +775,10 @@ function Workspace(){
       </section>}
     </main>
     {toast&&<div className="toast" role="status">{toast}</div>}
+    <FloatingBubble whisprState={whisprState} onUpdateWhispr={updateWhispr} user={session?.user}
+      onOpenWhispr={()=>navigate('whispr')}
+      onInsertToChat={text=>{changeDraft([draft,text].filter(Boolean).join(draft.endsWith(' ')?'':' ').slice(0,24000));show('Inserted transcript');}}
+      onSendToChat={text=>{changeDraft(text.slice(0,24000));navigate('chat');requestAnimationFrame(()=>composer.current?.focus());}}/>
     {dialog?.type==='dictation'&&<Dictation connections={state.connections} user={user} onClose={close} onInsert={text=>{
       changeDraft([draft,text].filter(Boolean).join(draft.endsWith(' ')?'':' ').slice(0,24000));close();requestAnimationFrame(()=>composer.current?.focus());
     }}/>}
